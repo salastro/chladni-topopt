@@ -22,13 +22,15 @@ python examples/open_curve.py --shape u    # an open U hanging from the top edge
 python examples/open_curve.py --shape s    # an open S running edge to edge
 python examples/sweep_modes.py --shape s   # try every carrier mode, ranked
 python examples/levelset_letters.py --shape d --quick   # level-set method (Wang 2003)
+python examples/spline_letters.py --shape d --quick     # one spline outline, no holes
 python -m pytest tests/                     # verification suite
 ```
 
 The paper distributes material. The package also has a second approach that
 designs boundary geometry instead, using the level-set method of Wang, Wang &
 Guo (2003) to cut holes in a single-material plate. See
-[Level-set method](#level-set-method-wang-et-al-2003).
+[Level-set method](#level-set-method-wang-et-al-2003). A third, experimental
+one moves only the plate's outline. See [Spline outline](#spline-outline).
 
 The papers themselves are not in this repository. The citations are above and
 in the level-set section.
@@ -50,7 +52,11 @@ folder isn't tracked, so rerun the examples to regenerate it.
 | ![U, open, mode 6](docs/figures/density_U_open_mode6.png) | ![T, mode 9](docs/figures/levelset_T_mode9.png) |
 | Open U hanging from the top edge, mode 6 | The paper's T stroke on mode 9 |
 | ![S, open, mode 13](docs/figures/density_S_open_mode13.png) | ![U, mode 7](docs/figures/levelset_U_mode7.png) |
-| Open S edge to edge, mode 13 | The paper's U on mode 7, which fails at full resolution |
+| Open S edge to edge, mode 13 | An early estimate of the paper's U on mode 7, which fails at full resolution |
+
+The level-set figures are from the Eq. (15) loss and predate the signed loss,
+which is now the default. [Results with the signed loss](#results-with-the-signed-loss)
+has the newer numbers, including a U that works.
 
 ## Seeing the result
 
@@ -88,26 +94,29 @@ swap.
 
 A plate's mode shapes depend on where its material is, so choosing the layout
 chooses the pattern. The paper marks two areas around the target curve (its
-Fig. 2b). The shape area `L` is a band on the curve itself. The surrounding
-area `L̃` is a band on each side of it, separated from `L` by a gap. Two
+Fig. 2b). The shape area $`L`$ is a band on the curve itself. The surrounding
+area $`\tilde L`$ is a band on each side of it, separated from $`L`$ by a gap. Two
 indicators measure the mode's amplitude over an area:
 
-```
-Avg(L, φ) = Lᵀ(φ∘φ) / ΣL              Var(L, φ) = Lᵀ((φ∘φ) − μ)² / ΣL
+```math
+\mathrm{Avg}(L,\varphi)=\frac{L^{\mathsf T}(\varphi\circ\varphi)}{\sum L},\qquad
+\mathrm{Var}(L,\varphi)=\frac{L^{\mathsf T}(\varphi\circ\varphi-\mu)^2}{\sum L}
 ```
 
 Eq. (15) pushes the amplitude down on the curve and up around it, and keeps
 the surrounding amplitude even. That is the condition for a nodal line to lie
 along the curve:
 
-```
-min  C  = Avg(L̃, φ⁰) / Avg(L̃, φ)
-s.t. g₁ = Avg(L, φ)  / Avg(L, φ⁰)  ≤ ε      (ε = 0.01)
-     g₂ = Var(L̃, φ) / Var(L̃, φ⁰) ≤ τ      (τ = 0.40)
-     g₃ = V − V* ≤ 0
+```math
+\begin{aligned}
+\min\quad & C=\frac{\mathrm{Avg}(\tilde L,\varphi^0)}{\mathrm{Avg}(\tilde L,\varphi)}\\
+\text{s.t.}\quad & g_1=\frac{\mathrm{Avg}(L,\varphi)}{\mathrm{Avg}(L,\varphi^0)}\le\varepsilon & (\varepsilon=0.01)\\
+& g_2=\frac{\mathrm{Var}(\tilde L,\varphi)}{\mathrm{Var}(\tilde L,\varphi^0)}\le\tau & (\tau=0.40)\\
+& g_3=V-V^*\le 0
+\end{aligned}
 ```
 
-Every term is divided by its value for the initial design `φ⁰`, so each starts
+Every term is divided by its value for the initial design $`\varphi^0`$, so each starts
 at 1. A bordered adjoint gives the gradients (see below). AdamW updates the
 design by default, or MMA as in the paper (see [Optimizers](#optimizers)).
 
@@ -129,10 +138,14 @@ to the driver, and no registry.
 | `linalg.py` | `Factorizer` | `PardisoFactorizer` (default when installed), `SuperLUFactorizer` |
 | `tracking.py` | `ModeTracker` | `MACTracker` (Eq. 19), `FixedIndexTracker` |
 | `indicators.py` | `Indicator` | `Average` (Eq. 13), `Variance` (Eq. 14) |
-| `formulations.py` | `Formulation` | `ConstraintFormulation` (Eq. 15), `MultiObjectiveFormulation` (Eq. 21) |
+| `formulations.py` | `Formulation` | `ConstraintFormulation` (Eq. 15), `MultiObjectiveFormulation` (Eq. 21), `SignedPatternFormulation` (level-set default) |
+| `physical_formulations.py` | `Formulation` | `CorrelationFormulation`, `TiltDistanceFormulation`, `EnergyKLFormulation` (experimental) |
+| `plate_measures.py` | none | `PlateMeasures`: lumped mass, kinetic-energy shares, slope across the target |
+| `domain.py` | `BoundaryCondition` | `PlateInDomain` (void margin round the plate), `InsetCornerClamps` |
 | `sensitivity.py` | `SensitivityAnalysis` | `AdjointEigenvectorSensitivity` (Eqs. 16-18) |
 | `optimizers/` | `Optimizer` | `AdamW` (augmented Lagrangian, default), `MMA` (Svanberg 1987), `HamiltonJacobi` (level set) |
 | `levelset/` | `Filter`, `Projection`, `Reinitializer`, `Optimizer` | `NodalToElement`, `WangHeaviside` (Wang Eqs. 39-40), `ContourReinitializer`, `LevelSetUpdate` |
+| `spline/` | `Filter` | `ClosedBSpline`, `SplineMap` |
 | `regularizers.py` | `Formulation` (wrapper) | `RegularizedFormulation` with `PerimeterTV`; `count_holes` for reporting |
 
 `metrics.py` scores how well a result's nodal line matches the target.
@@ -168,7 +181,7 @@ TargetConfig(loops=(), open_curves=curves, mode_index=2)
 
 **The U works.** `python examples/open_curve.py --shape u` (100 × 120, AdamW,
 mode 6) converges in 242 iterations with every constraint satisfied:
-`Avg(L,φ) = 0.0068` (limit 0.01), `Var(L̃,φ) = 0.394` (limit 0.4), objective
+$`\mathrm{Avg}(L,\varphi)=0.0068`$ (limit 0.01), $`\mathrm{Var}(\tilde L,\varphi)=0.394`$ (limit 0.4), objective
 1.51, volume fraction 0.45, at 192 Hz. The nodal line runs down both arms and
 follows the rounded bottom closely. Three things differ from the target. The
 last 0.2 m or so of each arm flares out towards the clamped top corners,
@@ -181,11 +194,11 @@ target, so lines elsewhere are allowed.
 paper's Case 2 puts the U on mode 10 of the plate turned sideways (2.4 × 2.0).
 There, mode 10 has a nodal line hanging from the top edge, the same topology as
 the U. `open_curve.py --shape u --plate sideways --mode 10` converges in 251
-iterations with `Avg(L,φ) = 0.0042`, going from 400.7 Hz to 372.5 Hz (the paper
+iterations with $`\mathrm{Avg}(L,\varphi)=0.0042`$, going from 400.7 Hz to 372.5 Hz (the paper
 starts at 394.35 Hz). The full U forms, but an extra diagonal nodal line
 crosses its interior and meets the left arm in an X. On the upright plate,
 mode 10 is a different pattern with no line hanging from the top. That run
-also "converges", with `Avg(L,φ) = 0.0088` at 317 Hz, but the lines only partly
+also "converges", with $`\mathrm{Avg}(L,\varphi)=0.0088`$ at 317 Hz, but the lines only partly
 follow the U and wander off to the bottom edge. It isn't a U. Upright mode 6 is
 still the cleanest U.
 
@@ -204,7 +217,7 @@ python examples/sweep_modes.py --shape u --modes 4-10 --plates upright
 It writes `results/sweep_<shape>/summary.csv` and a `contact_sheet.png` with
 every run's pattern in rank order. It re-scores runs already on disk instead of
 re-optimizing them, so an interrupted sweep picks up where it stopped. The
-metric looks at the line itself because the optimizer's own `Avg(L,φ)` can't be
+metric looks at the line itself because the optimizer's own $`\mathrm{Avg}(L,\varphi)`$ can't be
 trusted here. It has reported "converged and feasible" for patterns that looked
 nothing like the target, by making the neighbourhood of the curve quiet instead
 of putting a line along it.
@@ -229,7 +242,7 @@ What the searches found, and what didn't work:
 
 **The S works on upright mode 13**, now the default for `open_curve.py --shape
 s`. At 100 × 120 it converges in 222 iterations with every constraint met:
-`Avg(L,φ) = 0.0093`, `Var(L̃,φ) = 0.376`, objective 0.87, at 414 Hz. The nodal
+$`\mathrm{Avg}(L,\varphi)=0.0093`$, $`\mathrm{Var}(\tilde L,\varphi)=0.376`$, objective 0.87, at 414 Hz. The nodal
 line traces 96.6% of the target. It follows both arcs and both long tails
 without a break from the left edge to the right edge. There are two flaws.
 Another nodal line touches the upper arc on its left side and leaves a small
@@ -259,7 +272,7 @@ defaults for convenience, but you don't have to use it. Build
 
 ## Implementation notes
 
-**Element.** A Reissner-Mindlin Q4 with `(w, θx, θy)` per node. Bending is
+**Element.** A Reissner-Mindlin Q4 with $`(w,\theta_x,\theta_y)`$ per node. Bending is
 integrated 2×2, and the shear term defaults to MITC4 instead of the one-point
 reduced integration that Eq. (3) implies. Reduced integration leaves two
 hourglass mechanisms per element (`test_element.py` finds 5 zero-energy modes
@@ -267,33 +280,38 @@ instead of 3). That's harmless in a static problem, but in an eigenvalue
 problem it can show up as spurious modes and throw off mode tracking.
 `MindlinQ4(shear_scheme=...)` still offers both.
 
-**Assembly.** Eqs. (8)-(9) factor `E` and `ρ` out of the element matrices, and
+**Assembly.** Eqs. (8)-(9) factor $`E`$ and $`\rho`$ out of the element matrices, and
 the mesh is uniform, so `ke0` and `me0` are built once. Each assembly then
 scatter-adds rescaled copies with precomputed indices. Constrained DOFs are
 dropped when the triplets are built, not by slicing the assembled matrix.
 
-**Adjoint (Eqs. 16-18).** For a response `C(φ, λ)` with `R₁ = (K − λM)φ` and
-`R₂ = (φᵀMφ − 1)/2`, stationarity of `C + uᵀR₁ + vR₂` gives
+**Adjoint (Eqs. 16-18).** For a response $`C(\varphi,\lambda)`$ with $`R_1=(K-\lambda M)\varphi`$ and
+$`R_2=(\varphi^{\mathsf T}M\varphi-1)/2`$, stationarity of $`C+u^{\mathsf T}R_1+vR_2`$ gives
 
+```math
+\begin{bmatrix} K-\lambda M & M\varphi\\ \varphi^{\mathsf T}M & 0\end{bmatrix}
+\begin{bmatrix} u\\ v\end{bmatrix}=
+\begin{bmatrix} -\partial C/\partial\varphi\\ \partial C/\partial\lambda\end{bmatrix}
 ```
-[ K − λM   Mφ ] [u]   [ −∂C/∂φ ]
-[   φᵀM     0 ] [v] = [  ∂C/∂λ ]
 
-dC/dx̄ₑ = uᵀ(∂K/∂x̄ₑ − λ ∂M/∂x̄ₑ)φ + (v/2) φᵀ(∂M/∂x̄ₑ)φ
+```math
+\frac{\mathrm dC}{\mathrm d\bar x_e}=u^{\mathsf T}\left(\frac{\partial K}{\partial\bar x_e}-\lambda\frac{\partial M}{\partial\bar x_e}\right)\varphi
++\frac v2\,\varphi^{\mathsf T}\frac{\partial M}{\partial\bar x_e}\varphi
 ```
 
-`K − λM` is singular on its own, since `φ` spans its null space. The border
+$`K-\lambda M`$ is singular on its own, since $`\varphi`$ spans its null space. The border
 row and column are what make the system solvable. The matrix is the same for
 every response of a mode, so it is factorized once per iteration and
 back-substituted three times. This matches the paper's Eqs. (16)-(17) up to
-their factor of two on `u` and `v`. Finite differences in
+their factor of two on $`u`$ and $`v`$. Finite differences in
 `tests/test_sensitivity.py` pin down the convention here.
 
-In the variance gradient the `∂μ/∂φ` term cancels exactly, because
-`Σᵢ Lᵢ(φᵢ² − μ) = 0` by the definition of `μ`:
+In the variance gradient the $`\partial\mu/\partial\varphi`$ term cancels exactly, because
+$`\sum_i L_i(\varphi_i^2-\mu)=0`$ by the definition of $`\mu`$:
 
-```
-∂Avg/∂φ = 2(L∘φ)/ΣL        ∂Var/∂φ = 4(L∘φ∘(φ∘φ − μ))/ΣL
+```math
+\frac{\partial\,\mathrm{Avg}}{\partial\varphi}=\frac{2\,(L\circ\varphi)}{\sum L},\qquad
+\frac{\partial\,\mathrm{Var}}{\partial\varphi}=\frac{4\,\left(L\circ\varphi\circ(\varphi\circ\varphi-\mu)\right)}{\sum L}
 ```
 
 **Selection vectors.** Only the transverse DOF of each node is selected, and
@@ -306,7 +324,7 @@ are stored in element widths, as the paper gives them (`rmin = 4`). So
 `coarsen()` divides them by the same factor it divides the mesh by. If they
 kept the same element count on a coarser mesh, the physical smoothing radius
 would quietly quadruple and the problem would change. In practice this is the
-difference between `Avg(L,φ)` reaching 0.05 and stalling at 0.6.
+difference between $`\mathrm{Avg}(L,\varphi)`$ reaching 0.05 and stalling at 0.6.
 
 ## Optimizers
 
@@ -318,8 +336,8 @@ a `[0, 1]` box. `optimizers/adamw.py` adds two pieces:
 
 - **Bounds by projection.** Every step is clipped back into the box.
 - **Constraints by a Powell-Hestenes-Rockafellar augmented Lagrangian.** Adam
-  descends on `f₀ + Σᵢ (max(0, λᵢ + ρgᵢ)² − λᵢ²) / 2ρ`, and every
-  `dual_interval` steps the multipliers update as `λᵢ ← max(0, λᵢ + ρgᵢ)`.
+  descends on $`f_0+\sum_i\left(\max(0,\lambda_i+\rho g_i)^2-\lambda_i^2\right)/2\rho`$, and every
+  `dual_interval` steps the multipliers update as $`\lambda_i\leftarrow\max(0,\lambda_i+\rho g_i)`$.
 
 Three settings differ from the textbook defaults:
 
@@ -346,7 +364,7 @@ only at that level end at visibly different designs, and one run per setting
 can't tell settings apart. Ranges are min-max over the three runs
 (`results/adamw_trials/seeds.py`, `seeds.log`).
 
-| | `Avg(L,φ)` ratio (≤ 0.01) | `Var(L̃,φ)` ratio (≤ 0.40) | objective | volume |
+| | $`\mathrm{Avg}(L,\varphi)`$ ratio (≤ 0.01) | $`\mathrm{Var}(\tilde L,\varphi)`$ ratio (≤ 0.40) | objective | volume |
 |---|---|---|---|---|
 | MMA, `move = 0.1` | 0.050-0.061 | 0.377-0.393 | 0.84-0.86 | 0.52-0.53 |
 | AdamW, `lr = 0.02` (default) | 0.030-0.031 | 0.297-0.339 | 1.13-1.21 | 0.53-0.54 |
@@ -354,11 +372,11 @@ can't tell settings apart. Ranges are min-max over the three runs
 
 Two differences are bigger than the spread:
 
-- **AdamW against MMA.** AdamW ends with `Avg(L,φ)` about half of MMA's, and its
+- **AdamW against MMA.** AdamW ends with $`\mathrm{Avg}(L,\varphi)`$ about half of MMA's, and its
   objective above 1 where MMA's is below. Both gaps are several times the
-  run-to-run spread. Neither optimizer reaches `ε = 0.01` in 150 iterations.
+  run-to-run spread. Neither optimizer reaches $`\varepsilon=0.01`$ in 150 iterations.
 - **`lr = 0.02` against `0.05`.** The larger step recovers some objective
-  (1.01-1.08 against 1.13-1.21) for a slightly higher `Avg(L,φ)` (0.033 against
+  (1.01-1.08 against 1.13-1.21) for a slightly higher $`\mathrm{Avg}(L,\varphi)`$ (0.033 against
   0.030). The ranges don't overlap, but the differences are small.
 
 One thing isn't. At `lr = 0.05` the variance ratio goes from comfortably
@@ -367,7 +385,7 @@ An earlier single-run `lr = 0.01` trial (`compare.log`) isn't repeated here,
 and its apparent differences from `lr = 0.02` were within this spread. None of
 the runs switched modes.
 
-On the quick mesh the `L` band can't be narrower than one element, 0.04 m, and
+On the quick mesh the $`L`$ band can't be narrower than one element, 0.04 m, and
 `linear_profile_shape_ratio` gives 0.038 for that width. AdamW finishes below
 that number by letting the surrounding amplitude fall, which is why its
 objective ends above 1. "Tuning notes" below explains what the estimate does
@@ -456,20 +474,21 @@ python3 -m venv --system-site-packages .venv
 
 ## Tuning notes
 
-**The band width usually decides whether `ε` is reachable, more than the
-optimizer does.** `L` is a band of finite width, so even a mode whose nodal
+**The band width usually decides whether $`\varepsilon`$ is reachable, more than the
+optimizer does.** $`L`$ is a band of finite width, so even a mode whose nodal
 line runs exactly along the target still has amplitude elsewhere in the band.
-Model the mode as linear through the line, `φ ≈ A·d`, and fix `A` so the
+Model the mode as linear through the line, $`\varphi\approx A\,d`$, and fix `A` so the
 surrounding amplitude matches the reference design. That gives
 
-```
-Avg(L, φ) / Avg(L, φ⁰)  ≈  [ Avg(L̃, φ⁰) ⟨d²⟩_L ] / [ Avg(L, φ⁰) ⟨d²⟩_L̃ ]
+```math
+\frac{\mathrm{Avg}(L,\varphi)}{\mathrm{Avg}(L,\varphi^0)}\approx
+\frac{\mathrm{Avg}(\tilde L,\varphi^0)\,\langle d^2\rangle_L}{\mathrm{Avg}(L,\varphi^0)\,\langle d^2\rangle_{\tilde L}}
 ```
 
 `selection.linear_profile_shape_ratio()` evaluates it. For the letter D on the
 paper's mesh:
 
-| `band` half-width | estimate for `Avg(L,φ)` | vs. `ε = 0.01` |
+| `band` half-width | estimate for $`\mathrm{Avg}(L,\varphi)`$ | vs. $`\varepsilon=0.01`$ |
 |---|---|---|
 | 0.5 el (10 mm) | 0.0017 | well under |
 | **1 el (20 mm)** | **0.0089** | **just under** |
@@ -479,24 +498,24 @@ paper's mesh:
 The useful part is the quadratic scaling. Doubling the band roughly quadruples
 the ratio a design can reach, so check it before starting a long run. My first
 attempt used a 2-element band read off Fig. 2(b) and spent 300 iterations stuck
-at `Avg(L,φ) ≈ 0.043`. It looked like a stalled optimizer, but the design was
+at $`\mathrm{Avg}(L,\varphi)\approx0.043`$. It looked like a stalled optimizer, but the design was
 sitting where that band width puts it, with the nodal line already on the
 target. So the default is 1 element.
 
 **It's an estimate, not a bound.** A design can beat both of its assumptions.
 It assumes the mode is linear across both zones, but a real mode can stay flat
 inside the band and turn up sharply outside it. It also holds the surrounding
-amplitude at the reference level (objective `C ≤ 1`), while a design that lets
-`Avg(L̃,φ)` fall scales the whole profile down. The AdamW runs above do exactly
-that and finish below the estimate, even after correcting by `C`. Use it to
-sanity-check `ε`, not to declare a configuration impossible.
+amplitude at the reference level (objective $`C\le1`$), while a design that lets
+$`\mathrm{Avg}(\tilde L,\varphi)`$ fall scales the whole profile down. The AdamW runs above do exactly
+that and finish below the estimate, even after correcting by $`C`$. Use it to
+sanity-check $`\varepsilon`$, not to declare a configuration impossible.
 
-**Surrounding-zone width.** The paper's Fig. 2(b) shows `L̃` filling the
+**Surrounding-zone width.** The paper's Fig. 2(b) shows $`\tilde L`$ filling the
 target's whole interior, and the 8-element default doesn't (it covers 256 of
 the 585 interior nodes of the letter D). Widening it doesn't help, though. At
 50 × 60 over 150 iterations:
 
-| `surround` | interior coverage | best `Avg(L,φ)` | final | final `Var(L̃,φ)` |
+| `surround` | interior coverage | best $`\mathrm{Avg}(L,\varphi)`$ | final | final $`\mathrm{Var}(\tilde L,\varphi)`$ |
 |---|---|---|---|---|
 | 8 el (0.16 m) | 256/585 | 0.049 | **0.052** | 0.390 |
 | 16 el (0.32 m) | 392/585 | **0.026** | 0.104 | 0.416 |
@@ -515,15 +534,21 @@ method of
 > M. Y. Wang, X. Wang, D. Guo, *A level set method for structural topology
 > optimization*, Comput. Methods Appl. Mech. Engrg. **192** (2003) 227-246
 
-designs the boundary instead. A nodal function `Φ` is positive in material and
+designs the boundary instead. A nodal function $`\Phi`$ is positive in material and
 negative in holes, and its zero contour is the plate's edge. The plate is all
-aluminium, with holes where `Φ < 0`.
+aluminium, with holes where $`\Phi<0`$.
 
 ```
 python examples/levelset_letters.py --shape d --quick          # 50 x 60 preview
 python examples/levelset_letters.py --shape t                  # 120 x 100, Wang's HJ update
+python examples/levelset_letters.py --shape u_paper            # the U measured from Fig. 8(a)
 python examples/levelset_letters.py --shape u --update adamw   # AdamW on nodal Φ instead
+python examples/levelset_letters.py --shape d --loss paper     # Eq. (15) instead of the signed loss
 ```
+
+The shapes are `d`, `t`, $`u`$ (an early estimate of the paper's U), `u_paper`,
+`u_ext` (a U run out to the edge), `s` (an S run out to the edges) and `s_norm`
+(the S as drawn). `--loss` picks the loss. The default is `signed`.
 
 ### How it plugs in
 
@@ -533,15 +558,15 @@ density chain that describe the design:
 
 | Density method | Level-set method | Wang et al. |
 |---|---|---|
-| `x`: element densities | `x`: nodal `Φ` | Eq. 38 |
+| `x`: element densities | `x`: nodal $`\Phi`$ | Eq. 38 |
 | `DensityFilter` | `NodalToElement`: element value = mean of its 4 nodes | Eq. 38 |
-| `ExponentialThreshold` | `WangHeaviside`: smoothed `H(Φ)`, gradient `δ(Φ)` | Eqs. 39-40 |
+| `ExponentialThreshold` | `WangHeaviside`: smoothed $`H(\Phi)`$, gradient $`\delta(\Phi)`$ | Eqs. 39-40 |
 | `SIMPTwoMaterial` | `SolidVoidErsatz`: void = 1e-3 of the stiffness, 1e-5 of the mass | ersatz material |
 | `BetaContinuation` | `NoContinuation` | none |
 | `AdamW` | `LevelSetUpdate(HamiltonJacobi)` (default) or `LevelSetUpdate(AdamW)` | Steps 3-5, Eqs. 28, 41, 42 |
 
-The existing adjoint then returns `dC/dΦ = Pᵀ (δ(PΦ) · dC/dx̄)`. That's the
-discrete form of Wang's Eq. (28) with `μ ≡ 1`. It's non-zero only within a
+The existing adjoint then returns $`\mathrm dC/\mathrm d\Phi=P^{\mathsf T}\left(\delta(P\Phi)\circ\mathrm dC/\mathrm d\bar x\right)`$. That's the
+discrete form of Wang's Eq. (28) with $`\mu\equiv1`$. It's non-zero only within a
 Heaviside width of the boundary, which is Wang's narrow band.
 `tests/test_levelset.py` checks the whole chain against finite differences.
 
@@ -550,22 +575,122 @@ steps:
 
 1. It folds the objective and constraints into one sensitivity through the
    augmented Lagrangian in `optimizers/lagrangian.py`, the same one AdamW uses.
-   Wang has a single volume multiplier `λ₊` (Eq. 32), and the Chladni
+   Wang has a single volume multiplier $`\lambda_+`$ (Eq. 32), and the Chladni
    formulation has three constraints.
-2. It smooths the speed `V = −G` over neighbouring nodes (the non-local `μ` of
+2. It smooths the speed $`V=-G`$ over neighbouring nodes (the non-local $`\mu`$ of
    Eq. 28) and scales it so its peak is 1.
-3. It takes the upwind step of Eq. (41) at a CFL-limited `Δt` (Eq. 42), with
+3. It takes the upwind step of Eq. (41) at a CFL-limited $`\Delta t`$ (Eq. 42), with
    zero-flux edges (Eq. 14).
 
 `LevelSetUpdate` wraps whichever update you choose. After every step it keeps
-the clamps solid, and every 5 steps it resets `Φ` to a signed distance.
+the clamps solid, and every 5 steps it resets $`\Phi`$ to a signed distance.
 `ContourReinitializer` does that by measuring the distance to the extracted
 zero contour (Eq. 43).
 
 A level set can't open a hole where there isn't one, so every run starts from
 a perforated plate (`levelset/initial.py`, Wang §8).
 
-### Results: D, T, U
+### Losses
+
+Eq. (15) compares each amplitude with its value for the initial design. A
+perforated plate can meet that by going quiet all round the target while the
+mode moves to a thin flap, and no line forms. That is how most of my early runs
+failed. `SignedPatternFormulation` (`--loss signed`, the default) uses three
+terms that don't change when the mode is scaled or flipped:
+
+```math
+\begin{aligned}
+\min\quad & \frac{r}{r_0}, & r&=\frac{\mathrm{Avg}(L,\varphi)}{\mathrm{Avg}(\tilde L,\varphi)}\\
+\text{s.t.}\quad & c\ge 1-\kappa, & c&=\frac{\left(\sum_{i\in\tilde L}s_i\varphi_i\right)^2}{\left(\sum_{i\in\tilde L}\left|\varphi_i\right|\right)^2}\\
+& \eta\ge\tfrac12\,\eta_0, & \eta&=\frac{\sum_{i\in L\cup\tilde L}\varphi_i^2}{\sum_i\varphi_i^2}
+\end{aligned}
+```
+
+Here $`\mathrm{Avg}`$ is the mean of $`\varphi_i^2`$, $`s_i=\pm1`$ is the side of the target that
+node $`i`$ lies on, and $`r_0`$ and $`\eta_0`$ are initial values. The sums run over
+transverse displacements.
+
+- $`\Delta L=-10\log_{10}r`$ is the drop in velocity level across the target, in dB.
+- $`p=\tfrac12(1+\sqrt c)`$ is the share of the surround's motion, weighted by
+  amplitude, that has the sign its side needs. $`\kappa=0.05`$ means $`p\ge98.7\%`$.
+- $`\eta`$ is the share of the motion that lies in the band and surround.
+
+The third term is a weak spot. It counts nodes inside holes, where there is no
+plate.
+
+Options: `--segments` and `--p` judge the target in pieces along its length,
+and `--global-ratio` keeps the objective on the whole curve while the sign
+constraint stays piecewise. `--tau` adds the paper's surround variance (Eq. 14)
+as another constraint. On the quick D it hurt: 56% traced at the default
+tolerance and 7% at `--tol 1e-4`, so it is off by default.
+
+I also tried three losses built from standard physical and statistical
+measures, with no sign constraint (`--loss correlation|tilt|kl`). All three
+share one constraint, which replaces the zone share:
+
+```math
+\frac{E_Z/M_Z}{E/M}\ge\gamma
+```
+
+$`E_Z`$ and $`M_Z`$ are the kinetic energy and the mass within `--zone-radius` (0.22 m)
+of the target, and $`E`$ and $`M`$ are the whole plate's. $`\gamma`$ is `--gamma` (0.2). Holes
+carry almost no mass, so they drop out.
+
+| Loss | Objective |
+|---|---|
+| `correlation` | $`1-\rho^2`$, with $`\rho=\sum c_i d_i w_i\big/\sqrt{\sum c_i d_i^2\,\sum c_i w_i^2}`$ |
+| `tilt` | $`\delta/b`$, with $`\delta^2=\sum_e m_e(w_e-s_e d_e)^2\big/\sum_e m_e s_e^2`$ over the band elements |
+| `kl` | $`\sum_i p_i\ln(p_i/q_i)`$, with $`p_i\propto m_iw_i^2`$ and $`q_i\propto m_i(d_i^2+\delta_0^2)`$ |
+
+$`w`$ is the transverse displacement, $`d`$ the signed distance to the target and $`m`$ the
+mass. $`c_i`$ is the nodal mass, rescaled so both sides of the target count equally.
+$`s_e`$ is the slope across the target, $`b`$ the band's half-width and $`\delta_0`$ half an
+element. $`\delta`$ is the rms distance from the target to the nodal line.
+
+Quick mesh, one run each, `--live-edge --domain-margin 0 --tol 1e-4
+--iterations 800`, with the T on `--mode 7` (`traced` / mean gap):
+
+| Loss | D | U (`u_paper`) | T |
+|---|---|---|---|
+| `signed` | 97% / 12 mm | 100% / 19 mm | 35% / 86 mm |
+| `correlation` | 89% / 24 mm | 90% / 32 mm | 54% / 65 mm |
+| `kl` | 86% / 26 mm | 86% / 38 mm | 51% / 100 mm |
+| `tilt` | 68% / 51 mm | 92% / 25 mm | 49% / 89 mm |
+
+The signed loss wins on the D and the U. None of the four makes the T. The
+tilt run on the D stopped at iteration 59 while its objective was still
+oscillating, so I wouldn't read much into its 68%. The stopping test takes the
+absolute value of a signed sum over its window, so ups and downs can cancel and
+look like convergence.
+
+### Results with the signed loss
+
+Full resolution, `--live-edge --domain-margin 0 --tol 1e-4 --iterations 800`,
+perimeter weight 0.2, no volume cap. Pass `--mode` as in the table, since the
+T's and S's default carriers differ:
+
+| Letter | Mode | `traced` | Mean gap | Frequency | Iterations |
+|---|---|---|---|---|---|
+| D | 5, ends as 6 | 96% | 11 mm | 649 Hz | 800, not converged |
+| U (`u_paper`) | 10 | 100% | 12 mm | 807 Hz | 274 |
+| S (`s_norm`) | 9, ends as 11 | 100% | 11 mm | 976 Hz | 305 |
+| T | 7 | 38% | 83 mm | 535 Hz | 800, not converged |
+
+The U here is not the U of the earlier results below. I had first read it off
+the paper too large and off-centre, and `u_paper` is measured from Fig. 8(a).
+The loss and the carrier changed as well, so this isn't a like-for-like
+improvement. A repeat of the run gave the same 100% and 12 mm.
+
+The T doesn't form. It splits the plate round its junction into three regions,
+and the nearest-part side signs can't make all three differ from each other.
+The `rahma` branch has an option, `--side-mode parity`, that asks for a
+crossing instead. Its notes report about 90% on the paper's T, on the quick
+mesh. I haven't reproduced that or tried it at full resolution.
+
+### Earlier results with Eq. (15)
+
+These runs used `--loss paper` with a 0.55 volume cap. The cap is now off
+unless you pass `--vstar`.
 
 The targets come from Xue et al. The D is Case 1's outline on the upright
 plate. The T and U are Case 2's strokes on the sideways plate, which I read
@@ -589,7 +714,7 @@ At full resolution, 600 HJ iterations of
 `examples/levelset_letters.py --shape d|t|u` gave the following. None of the
 three runs met the convergence test.
 
-| Letter | Mesh | `traced` | `Avg(L,φ)` (limit 0.01) | Solid fraction (cap 0.55) | Frequency | Verdict by eye |
+| Letter | Mesh | `traced` | $`\mathrm{Avg}(L,\varphi)`$ (limit 0.01) | Solid fraction (cap 0.55) | Frequency | Verdict by eye |
 |---|---|---|---|---|---|---|
 | D, mode 5 | 100×120 | 59% | 0.017 | 0.49 | 335 Hz | a closed D; the straight side sits about 5 cm inside the target, the curve follows it |
 | T, mode 9 | 120×100 | 85% | 0.019 | 0.51 | 602 Hz | a clean T, with bar, stem, and the stem continuing to the top edge |
@@ -597,15 +722,14 @@ three runs met the convergence test.
 
 The D's 59% undersells it. The line has no breaks, but stretches of the target
 cross holes, and the metric masks those out. The U worked on the quick mesh
-(61%) and not at full resolution. The Heaviside width and the CFL step are set
-in element widths, so halving the element halves their physical size too. The
-full run is therefore a different problem from the preview. The density method
-avoids this by scaling its widths in `coarsen()`. The U needs its own tuning at
-full resolution, or widths fixed in metres.
+(61%) and not at full resolution. At the time the Heaviside width and the CFL
+step were in element widths, so the two meshes solved different problems. They
+are now in metres. One difference is left. `coarsen()` can't shrink the band
+below one element, so it is 0.02 m on the full mesh and 0.04 m on the quick one.
 
 ### Keeping holes off the line, fewer holes, a moving outline
 
-Three later additions are options of `LevelSetConfig` and flags of
+Four later additions are options of `LevelSetConfig` and flags of
 `examples/levelset_letters.py`:
 
 - **A solid corridor along the target** (`protect_target`, on by default, off
@@ -615,19 +739,23 @@ Three later additions are options of `LevelSetConfig` and flags of
   clamps (`levelset/initial.target_corridor`).
 - **A hole-perimeter penalty** (`perimeter_weight`, `--perimeter-weight`,
   default 0.2). The number of holes has no gradient, so the objective gets
-  `w · P/P0` instead, where `P` is the total boundary length (the smoothed
-  total variation of `x̄`). Small holes shrink away and neighbours merge.
+  $`w\,P/P_0`$ instead, where $`P`$ is the total boundary length (the smoothed
+  total variation of $`\bar x`$). Small holes shrink away and neighbours merge.
   `RegularizedFormulation` in `regularizers.py` wraps any formulation, and the
   history records `perimeter_ratio` and a `holes` count.
-- **A moving plate outline** (`live_edge`, `--live-edge`, experimental). `Φ`
-  starts negative in a half-element strip round the plate, so the outline is a
+- **A moving plate outline** (`live_edge`, `--live-edge`, experimental). $`\Phi`$
+  starts negative in a 0.02 m strip round the plate, so the outline is a
   zero contour and moves like any hole boundary. It can only move inward.
+- **A void margin round the plate** (`domain`, `--domain-margin`, default
+  0.3 m in the example). The plate sits inside a larger void mesh
+  (`PlateInDomain`), so its outline can move both ways. `--domain-margin 0`
+  turns it off.
 
 | Corridor + perimeter 0.5 (iteration ~650) | Corridor + moving outline, no penalty (iteration ~450) |
 |---|---|
 | ![D with corridor](docs/figures/levelset_D_corridor.png) | ![D with live edge](docs/figures/levelset_D_live_edge.png) |
 
-What these runs showed:
+What these runs showed, with the Eq. (15) loss:
 
 - **The corridor works.** No hole touches the line, which stays one closed
   loop.
@@ -639,12 +767,13 @@ What these runs showed:
   plate. The line constraint pushes boundaries inward and the volume cap pushes
   them outward. Both multipliers grow together and the design stalls. It
   happened on the D, and on the U with mode 7 and with mode 10.
-- **The fix is still open.** The options are to measure the cap over the free
-  region only, raise `vstar`, or drop the cap for solid/void plates. I lean
-  towards the first, since it keeps the cap's meaning without retuning it per
-  letter.
+- **I dropped the cap.** `vstar=None` removes it, and that is now the default
+  in `levelset_letters.py`.
 
 ### Tuning notes (quick D, 200 iterations)
+
+These are for the Eq. (15) loss, with lengths still in element widths. The step
+is now set in metres (`LevelSetConfig.step`).
 
 - **Step size matters most.** At `cfl = 0.5` (half an element per update) the
   objective swings by ±50% every iteration and the D never forms (40%).
@@ -654,12 +783,12 @@ What these runs showed:
   too many boundaries free to move. The hole grid follows the plate's
   orientation (5×4 when sideways).
 - **The penalty `rho` barely matters.** Anything from 2 to 30 gives 80-84%.
-- **AdamW on `Φ` does worse,** 11-30% for the D. Adam normalises each node's
+- **AdamW on $`\Phi`$ does worse,** 11-30% for the D. Adam normalises each node's
   step, so nodes with tiny sensitivities move as far as the boundary nodes that
   matter, and nothing plays the role of the smoothing that helps the HJ update.
 - **Holes bring their own failure.** A large hole near an edge leaves a thin
   flap of plate. The target mode concentrates on the flap, the region around
-  the target goes quiet, and `Avg(L, φ)` counts as satisfied without any line
+  the target goes quiet, and $`\mathrm{Avg}(L,\varphi)`$ counts as satisfied without any line
   forming. You can spot it by an objective far above 2. The density method has
   a milder version of this (the surround amplitude collapses), but holes make
   it easy.
@@ -667,25 +796,36 @@ What these runs showed:
   stiffness ratio (1e-3), so void nodes just follow the plate (max |w| in the
   void is about the same as in the solid) and void elements hold no kinetic
   energy. `test_ersatz_voids_carry_no_local_modes` checks this.
-- **Runs never stop on the convergence test.** `Avg(L, φ)` hovers at 0.03-0.05
-  of its reference against `ε = 0.01`, so every run uses its full iteration
+- **Runs never stop on the convergence test.** With Eq. (15), $`\mathrm{Avg}(L,\varphi)`$ hovers at 0.03-0.05
+  of its reference against $`\varepsilon=0.01`$, so every run uses its full iteration
   budget.
+
+## Spline outline
+
+`examples/spline_letters.py` has no holes. The plate is the inside of one
+closed cubic B-spline in a void margin, and the control points move along fixed
+directions. `SplineMap` takes the `Filter` slot and returns each element's
+signed distance from the outline, with its exact Jacobian. Everything after
+that is the level-set chain. MMA updates the 48 offsets by default.
+
+It doesn't work yet. The quick D traced 21% after 400 iterations without
+converging, on the Eq. (15) loss.
 
 ## Where this departs from the paper
 
 | | Paper | Here | Why |
 |---|---|---|---|
 | Shear integration | 1-point reduced (Eq. 3) | MITC4 by default | reduced integration allows hourglass modes, which can pollute an eigen-analysis |
-| Optimizer | MMA | AdamW by default; MMA via `method="mma"` | AdamW reaches about half MMA's `Avg(L,φ)` here; see [Optimizers](#optimizers) for how it handles constraints and bounds |
-| Volume limit `V*` | never stated | `0.55` | in Fig. 5(a), Case 1 rises from 0.50 and runs flat at the reported 0.5498, which looks like a binding cap, while Appendix B falls to 0.4286, well inside it |
-| Zone widths | shown only in Fig. 2(b) | 1 / 2 / 8 elements | the gap and surround are read off the figure; the 1-element band comes from the estimate above, since with the 2 elements the figure suggests, `Avg(L,φ)` can only get to about 0.04 against an `ε` of 0.01 |
-| Convergence (Eq. 20) | index `it−(n−5)` | `it−n−5` | as printed, the paper's index refers to future iterations |
+| Optimizer | MMA | AdamW by default; MMA via `method="mma"` | AdamW reaches about half MMA's $`\mathrm{Avg}(L,\varphi)`$ here; see [Optimizers](#optimizers) for how it handles constraints and bounds |
+| Volume limit $`V^*`$ | never stated | `0.55` | in Fig. 5(a), Case 1 rises from 0.50 and runs flat at the reported 0.5498, which looks like a binding cap, while Appendix B falls to 0.4286, well inside it |
+| Zone widths | shown only in Fig. 2(b) | 1 / 2 / 8 elements | the gap and surround are read off the figure; the 1-element band comes from the estimate above, since with the 2 elements the figure suggests, $`\mathrm{Avg}(L,\varphi)`$ can only get to about 0.04 against an $`\varepsilon`$ of 0.01 |
+| Convergence (Eq. 20) | index $`it-(n-5)`$ | $`it-n-5`$ | as printed, the paper's index refers to future iterations |
 | Convergence gate | objective only | objective and feasibility | the objective levels off long before the eigenvector constraints are met; acting on it alone raises β and stops the run at an infeasible design |
-| Constraint scaling | `V − V* ≤ 0` | `V/V* − 1 ≤ 0` | same feasible set, on the same scale as the other constraints, which MMA's subproblem wants |
+| Constraint scaling | $`V-V^*\le0`$ | $`V/V^*-1\le0`$ | same feasible set, on the same scale as the other constraints, which MMA's subproblem wants |
 | Colour maps | rainbow | diverging for signed displacement, 2-colour for the material | the nodal line is the zero level, so a neutral midpoint puts the pattern where the eye goes |
 
 The paper doesn't give Poisson's ratio or the shear correction factor.
-`ν = 0.3` and `κ = 5/6` reproduce its 5th-mode frequency for the initial
+$`\nu=0.3`$ and $`\kappa=5/6`$ reproduce its 5th-mode frequency for the initial
 uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
 
 ## Verification
@@ -695,13 +835,13 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
 
 - `test_element.py` checks the 3 rigid-body modes (and the 5 that reduced
   integration gives), mass conservation, and second-order convergence to the
-  analytic simply-supported Mindlin plate. At `h/a = 1/200` this doubles as the
+  analytic simply-supported Mindlin plate. At $`h/a=1/200`$ this doubles as the
   locking test.
 - `test_sensitivity.py` is the important one. It checks the adjoint against
   central differences for the objective and both eigenvector constraints, at
   two projection sharpnesses and for both formulations.
 - `test_mma.py` runs Svanberg's five-variable cantilever benchmark
-  (`f₀* = 1.3399`) from feasible and infeasible starts, plus the `m ≥ n` branch
+  ($`f_0^*=1.3399`$) from feasible and infeasible starts, plus the $`m\ge n`$ branch
   of the subproblem solver and the move-limit and bound guarantees.
 - `test_adamw.py` reaches the same cantilever optimum (to 2e-3, since AdamW is
   first order). It also checks that an active constraint gets a positive
@@ -723,7 +863,7 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
   unclosed.
 - `test_letters.py` checks that the letters drawn as nodal patterns are legal
   (ends on the boundary, no three-way junctions) and smooth.
-- `test_linalg.py` checks that SuperLU and PARDISO agree on the real `K`
+- `test_linalg.py` checks that SuperLU and PARDISO agree on the real $`K`$
   (symmetric positive definite) and on the bordered adjoint matrix (symmetric
   indefinite, zero corner), for one and several right-hand sides. 8
   warm-started modes match 12 cold ones to 1e-8, and the OpenBLAS thread limit
@@ -734,7 +874,7 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
   straight in, and the chain rule stays correct through a swapped filter
   (checked again by finite differences).
 - `test_driver.py` covers the convergence window, the feasibility gate, the
-  rule that a run may only stop at `β = β_max`, and a short end-to-end
+  rule that a run may only stop at $`\beta=\beta_{\max}`$, and a short end-to-end
   optimization.
 - `test_levelset.py` covers the level-set pieces. It checks the Heaviside and
   its derivative, the transpose of the nodal-to-element map, the
@@ -742,11 +882,21 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
   checks that ersatz voids carry no local modes, that the perimeter equals
   the boundary length and has the right gradient, and that the corridor stays
   solid. It counts holes, checks that the moving outline moves, and checks
-  `dC/dΦ` against finite differences with and without the perimeter penalty.
+  $`\mathrm dC/\mathrm d\Phi`$ against finite differences with and without the perimeter penalty.
+- `test_domain.py` and `test_spline.py` cover the void margin and the spline
+  outline.
+- `test_signed_pattern.py` checks that the signed loss ignores the mode's scale
+  and sign, gives full sign agreement to a line on the target, and catches a
+  mode leaving the zone or one piece with its line on the wrong side. Gradients
+  match finite differences, with pieces, the volume cap and the variance cap.
+- `test_physical_formulations.py` checks that kinetic-energy shares sum to 1,
+  that a valley (both sides moving together) scores little correlation, and that
+  the tilt distance recovers a known offset. Gradients match finite differences
+  through the density and the level-set chains.
 
 ## Not implemented
 
 Case 2 (three patterns at once), the COMSOL cross-check (Fig. 6), and export
-of the isocontour geometry. The mode weights `wₛ` already go through the
+of the isocontour geometry. The mode weights $`w_s`$ already go through the
 formulations, and `ChladniAnalysis` takes a list of targets, so Case 2 would be
 a new example rather than a rewrite.
