@@ -244,6 +244,7 @@ def build_selection_vectors(
     side_reach: float = 0.0,
     side_mode: str = "nearest",
     complete_surround: bool = False,
+    bounds: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> SelectionVectors:
     """Assemble ``L`` and ``L~`` as full-length 0/1 DOF vectors.
 
@@ -263,6 +264,8 @@ def build_selection_vectors(
         unreachable) request.
     """
     coords = mesh.node_coords()
+    if side_reach > 0.0 and side_mode == "parity":
+        raise ValueError("side_reach applies to side_mode='nearest' only; parity sides never conflict")
     signed = signed_distance_to_target(coords, loops, open_curves)
     if side_mode == "parity":
         sides = region_parity_sign(coords, loops, open_curves, coords.min(axis=0), coords.max(axis=0))
@@ -274,7 +277,10 @@ def build_selection_vectors(
     in_shape = dist <= band
     surround_dist = dist
     if complete_surround and len(open_curves):
-        lo, hi = coords.min(axis=0), coords.max(axis=0)
+        if bounds is None:
+            lo, hi = coords.min(axis=0), coords.max(axis=0)
+        else:
+            lo, hi = (np.asarray(b, dtype=float) for b in bounds)
         for curve in open_curves:
             ext = _extend_to_box(curve, lo, hi)
             d_ext, _ = _nearest_on_segments(coords, *_segments(ext, closed=False))
@@ -291,15 +297,17 @@ def build_selection_vectors(
     shape_vec[node_dofs[in_shape & usable]] = 1.0
     surround_vec[node_dofs[in_surround & usable]] = 1.0
 
+    conflict = side_conflict(coords, loops, open_curves, side_reach) if side_reach > 0.0 else None
+    if conflict is not None and not (in_surround & usable & ~conflict).any():
+        raise ValueError(f"side_reach={side_reach:g} m flags every surround node; lower it")
+
     return SelectionVectors(
         shape=shape_vec,
         surround=surround_vec,
         signed_distance=signed,
         loops=tuple(np.asarray(loop, dtype=float) for loop in loops),
         open_curves=tuple(np.asarray(c, dtype=float) for c in open_curves),
-        side_conflict=(
-            side_conflict(coords, loops, open_curves, side_reach) if side_reach > 0.0 else None
-        ),
+        side_conflict=conflict,
     )
 
 

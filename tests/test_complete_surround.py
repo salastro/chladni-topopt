@@ -27,3 +27,26 @@ def test_closed_target_is_unaffected():
     a = build_selection_vectors(mesh, dofs, d, 0.04, 0.04, 0.16)
     b = build_selection_vectors(mesh, dofs, d, 0.04, 0.04, 0.16, complete_surround=True)
     assert (a.surround == b.surround).all()
+
+
+def test_continuations_stop_at_the_plate_edge_not_the_void_margin():
+    import numpy as np
+
+    margin, zone = 0.3, 0.04 + 0.04 + 0.16
+    mesh = StructuredQuadMesh(lx=2.4 + 2 * margin, ly=2.0 + 2 * margin, nx=75, ny=65)
+    dofs = DofSet.from_mesh(mesh, CornerClamps(0.1))
+    t = [c + margin for c in liang_t_stroke()]
+    lo, hi = np.array([margin, margin]), np.array([2.4 + margin, 2.0 + margin])
+    args = (mesh, dofs, (), 0.04, 0.04, 0.16)
+
+    def outside_plate(selection):
+        nodes = selection.surround[mesh.node_dofs(0)] > 0
+        pts = mesh.node_coords()[nodes]
+        return np.linalg.norm(np.maximum(np.maximum(lo - pts, pts - hi), 0.0), axis=1)
+
+    box = build_selection_vectors(*args, open_curves=t, side_mode="parity", complete_surround=True)
+    plate = build_selection_vectors(
+        *args, open_curves=t, side_mode="parity", complete_surround=True, bounds=(lo, hi)
+    )
+    assert outside_plate(box).max() > zone + 0.01
+    assert outside_plate(plate).max() <= zone + 0.01

@@ -9,6 +9,8 @@ and it only sequences them, records history and decides when to stop.
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import os
 import pickle
 import time
@@ -23,6 +25,48 @@ from .analysis import ChladniAnalysis, ModalState
 from .filters import Continuation
 from .optimizers.base import Optimizer
 from .state import Responses
+
+
+def settings_digest(*objects) -> str:
+    digest = hashlib.sha256()
+    seen = set()
+
+    def feed(obj) -> None:
+        if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+            if id(obj) in seen:
+                digest.update(b"<seen>")
+                return
+            seen.add(id(obj))
+            digest.update(type(obj).__qualname__.encode())
+            for f in dataclasses.fields(obj):
+                if f.init:
+                    digest.update(f.name.encode())
+                    feed(getattr(obj, f.name, None))
+        elif isinstance(obj, np.ndarray):
+            if obj.dtype == object:
+                feed(list(obj.ravel()))
+                return
+            arr = np.ascontiguousarray(obj)
+            digest.update(f"{arr.dtype}{arr.shape}".encode())
+            digest.update(arr.tobytes())
+        elif isinstance(obj, (list, tuple)):
+            digest.update(f"[{len(obj)}".encode())
+            for item in obj:
+                feed(item)
+        elif isinstance(obj, dict):
+            digest.update(f"{{{len(obj)}".encode())
+            for key in sorted(obj, key=repr):
+                feed(key)
+                feed(obj[key])
+        else:
+            text = repr(obj)
+            digest.update(type(obj).__qualname__.encode())
+            if " at 0x" not in text:
+                digest.update(text.encode())
+
+    for obj in objects:
+        feed(obj)
+    return digest.hexdigest()
 
 
 @dataclass
@@ -191,8 +235,9 @@ class TopologyOptimizer:
     verbose: bool = True
     state_path: Path | None = None
     save_every: int = 10
+    _settings: str | None = field(default=None, init=False, repr=False)
 
-    def _snapshot(self, x, history, next_it) -> dict:
+    def _snapshot(self, x, history, next_it, converged=False) -> dict:
         return {
             "x": x, "history": history, "next_it": next_it,
             "optimizer": self.optimizer, "convergence": self.convergence,
@@ -200,24 +245,55 @@ class TopologyOptimizer:
             "trackers": list(self.analysis.trackers),
             "references": self.analysis.references,
             "formulation": self.analysis.formulation,
+            "settings": self._settings,
+            "max_iterations": self.max_iterations,
+            "converged": converged,
         }
 
-    def _save_state(self, x, history, next_it) -> None:
+    def _save_state(self, x, history, next_it, converged=False) -> None:
         path = Path(self.state_path)
         tmp = path.with_suffix(".tmp")
         with open(tmp, "wb") as fh:
-            pickle.dump(self._snapshot(x, history, next_it), fh, protocol=pickle.HIGHEST_PROTOCOL)
+            pickle.dump(self._snapshot(x, history, next_it, converged), fh, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(tmp, path)
 
-    def _load_state(self) -> dict:
-        with open(self.state_path, "rb") as fh:
-            snap = pickle.load(fh)
+    def _load_state(self, snap: dict) -> None:
+        continuation = snap["continuation"]
+        if hasattr(continuation, "projection"):
+            self.analysis.projection.beta = continuation.projection.beta
+            continuation.projection = self.analysis.projection
         self.optimizer = snap["optimizer"]
         self.convergence = snap["convergence"]
-        self.continuation = snap["continuation"]
+        self.continuation = continuation
         self.analysis.trackers = snap["trackers"]
         self.analysis.references = snap["references"]
         self.analysis.formulation = snap["formulation"]
+
+    def _resume_point(self) -> dict | None:
+        path = Path(self.state_path)
+        self._settings = settings_digest(
+            self.analysis, self.optimizer, self.continuation, self.convergence
+        )
+        if not path.exists():
+            return None
+        with open(path, "rb") as fh:
+            snap = pickle.load(fh)
+        if snap.get("settings") != self._settings:
+            raise ValueError(
+                f"{path} was saved by a run with different settings; "
+                "rerun with the same settings or delete the file"
+            )
+        finished = snap["converged"] or snap["next_it"] > snap["max_iterations"]
+        if finished and (snap["converged"] or self.max_iterations <= snap["max_iterations"]):
+            path.unlink()
+            if self.verbose:
+                print(f"{path} was a finished run; starting over", flush=True)
+            return None
+        if snap["next_it"] > self.max_iterations:
+            raise ValueError(
+                f"{path} holds an unfinished run at iteration {snap['next_it']}, "
+                f"past max_iterations={self.max_iterations}; raise the limit or delete the file"
+            )
         return snap
 
     def run(self, x0: np.ndarray) -> OptimizationResult:
@@ -226,20 +302,16 @@ class TopologyOptimizer:
         state = responses = None
         converged = False
         start = 1
-        if self.state_path is not None and Path(self.state_path).exists():
-            with open(self.state_path, "rb") as fh:
-                finished = pickle.load(fh)["next_it"] > self.max_iterations
-            if finished:
-                Path(self.state_path).unlink()
-                if self.verbose:
-                    print(f"{self.state_path} was a finished run; starting over", flush=True)
-            else:
-                snap = self._load_state()
-                x, history, start = snap["x"], snap["history"], snap["next_it"]
-                if self.verbose:
-                    print(f"resumed from {self.state_path} at iteration {start}", flush=True)
+        snap = self._resume_point() if self.state_path is not None else None
+        if snap is not None:
+            self._load_state(snap)
+            x, history, start = snap["x"], snap["history"], snap["next_it"]
+            if self.verbose:
+                print(f"resumed from {self.state_path} at iteration {start}", flush=True)
 
+        last = start - 1
         for it in range(start, self.max_iterations + 1):
+            last = it
             tic = time.perf_counter()
             state, responses, gradients = self.analysis.evaluate(x)
             error = self.convergence.push(
@@ -286,6 +358,9 @@ class TopologyOptimizer:
             )
             if self.state_path is not None and it % self.save_every == 0:
                 self._save_state(x, history, it + 1)
+
+        if self.state_path is not None and last >= start:
+            self._save_state(x, history, last + 1, converged)
 
         return OptimizationResult(
             x=x,

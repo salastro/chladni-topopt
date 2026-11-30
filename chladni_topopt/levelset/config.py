@@ -110,7 +110,11 @@ def build_levelset_problem(
 ) -> Problem:
     """Assemble the level-set problem; ``config.optimizer`` supplies the
     iteration budget, convergence test and augmented-Lagrangian settings."""
-    parts = build_common(config, verbose)
+    bounds = None
+    if levelset.domain is not None:
+        origin = np.asarray(levelset.domain.origin, dtype=float)
+        bounds = (origin, origin + np.asarray(levelset.domain.plate, dtype=float))
+    parts = build_common(config, verbose, bounds=bounds)
     mesh, unit = parts.mesh, parts.unit
     width = levelset.width
     h = min(mesh.dx, mesh.dy)

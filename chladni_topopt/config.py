@@ -270,7 +270,7 @@ class CommonParts:
         return 0.5 * (self.mesh.dx + self.mesh.dy)
 
 
-def build_common(config: ProblemConfig, verbose: bool = True) -> CommonParts:
+def build_common(config: ProblemConfig, verbose: bool = True, bounds=None) -> CommonParts:
     """Mesh, element, supports, assembler, targets and solver backend."""
     factorizer = make_factorizer(config.solver)
     n_modes = max(
@@ -303,6 +303,7 @@ def build_common(config: ProblemConfig, verbose: bool = True) -> CommonParts:
                 side_reach=target.side_reach_elements * unit,
                 side_mode=target.side_mode,
                 complete_surround=target.complete_surround,
+                bounds=bounds,
             )
         )
         trackers.append(MACTracker(index=target.mode_index))

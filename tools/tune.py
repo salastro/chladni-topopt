@@ -71,7 +71,6 @@ def candidates(shape: str) -> dict[str, list]:
         g["ls.step_min"] = [0.001, 0.002]
     elif shape == "t" and PARITY:
         g["mode"] = [7, 9, 10]
-        g["side_reach"] = [0.0, 2.0, 4.0]
         g["ls.step_min"] = [0.001, 0.002, 0.0005]
     elif shape == "t":
         g["side_reach"] = SIDE_REACH
