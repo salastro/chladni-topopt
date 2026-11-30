@@ -237,49 +237,87 @@ class SignedPatternFormulation:
     scaling the mode or flipping its sign, and together they leave no quiet
     way out::
 
-        min  C  = r / r0,           r = Avg(L, phi) / Avg(L~, phi)
-        s.t. g1 = (1 - c) - kappa <= 0
+        min  C  = || r_k / r_k0 ||_p,     r_k = Avg(L_k, phi) / Avg(L~_k, phi)
+        s.t. g1 = || 1 - c_k ||_p - kappa <= 0
              g2 = eta_min - eta / eta0 <= 0
-             g3 = V - V* <= 0        (only if vstar is set)
+             g3 = Var(L~, phi) / Var(L~, phi0) - tau <= 0   (only if tau is set)
+             g4 = V - V* <= 0        (only if vstar is set)
 
-    * ``r`` is the band amplitude *relative to* the surround.  A quiet
+    The target is cut into ``segments`` pieces of equal length along its arc
+    (see :attr:`~chladni_topopt.selection.SelectionVectors.position`), and
+    ``L_k``, ``L~_k`` are the band and surround nodes nearest piece ``k``.
+    ``||x_k||_p = (mean_k x_k^p)^(1/p)``: with ``p`` large it approaches the
+    worst piece, so a short stretch where the line is missing -- an arm that
+    closes off below the edge, a bottom that sits too high -- cannot hide in
+    an average over the whole curve.  ``segments=1`` is the global loss.
+
+    * ``r_k`` is the band amplitude *relative to* the surround.  A quiet
       neighbourhood lowers both, so it does not help.
-    * ``c = (sum_i s_i phi_i)^2 / (sum_i |phi_i|)^2`` over the surround
-      nodes, where ``s_i = +-1`` is the node's side of the target.  It is 1
-      exactly when one side moves one way and the other side the opposite
-      way, which puts a nodal line between them, in the band or the gap.
+    * ``a_k = sigma (sum_i s_i phi_i) / (sum_i |phi_i|)`` over the surround
+      nodes of piece ``k``, where ``s_i = +-1`` is the node's side of the
+      target and ``sigma`` the sign of the same sum over the whole surround.
+      ``c_k = a_k |a_k|`` is 1 exactly when, in that piece, one side moves
+      one way and the other side the opposite way, *in the same sense as the
+      rest of the target*: a piece whose line has jumped to the wrong side
+      scores -1.  With one piece ``c = (sum s phi)^2 / (sum |phi|)^2``.
     * ``eta`` is the share of the mode's transverse motion, ``sum phi_i^2``,
       that lies in the controlled zone (band plus surround).  Keeping it above
       ``eta_min`` times its initial value stops the mode escaping to a flap.
+    * ``tau`` restores the paper's surround-variance constraint, Eq. (14),
+      against the initial design.  Unlike the terms above it is not
+      scale-free, so it is off by default.
 
     ``|phi_i|`` is smoothed as ``sqrt(phi_i^2 + delta^2)``; ``delta`` is tiny
-    against the amplitudes of an M-normalised mode.  ``r0`` is the initial
-    design's ratio, from the reference indicators; ``eta0`` is recorded on the
-    first call.  Mode weights ``w_s`` combine targets as in Eq. (15).
+    against the amplitudes of an M-normalised mode.  ``r_k0`` and ``eta0`` are
+    recorded on the first call, i.e. for the initial design.  Mode weights
+    ``w_s`` combine targets as in Eq. (15).
     """
 
     kappa: float = 0.05
     eta_min: float = 0.5
     vstar: float | None = None
+    tau: float | None = None
+    segments: int = 1
+    p: float = 4.0
+    #: Judge the band ratio piece by piece too.  ``False`` keeps the objective
+    #: on the whole curve (one ratio) while the sign constraint stays
+    #: piecewise: the sign then fixes the topology, the objective the position.
+    piecewise_ratio: bool = True
     delta: float = 1e-9
     eta_ref: list[float] | None = None
+    ratio_ref: list[np.ndarray] | None = None
 
     @property
     def constraint_names(self) -> tuple[str, ...]:
         names = ("sign_mismatch", "zone_energy")
+        if self.tau is not None:
+            names += ("var_surround",)
         return names if self.vstar is None else names + ("volume",)
 
-    @staticmethod
-    def _layout(sel, n_dof: int):
-        """Side of each surround DOF, and masks of the zone and of all transverse DOFs."""
+    def _layout(self, sel, n_dof: int):
+        """Per-piece band and surround DOFs, the surround sides, and the zone masks."""
         ndof = n_dof // len(sel.signed_distance)
-        sur = np.flatnonzero(sel.surround)
+        band, sur = np.flatnonzero(sel.shape), np.flatnonzero(sel.surround)
         transverse = sur[0] % ndof
-        side = np.sign(sel.signed_distance[sur // ndof])
+        if sel.position is None or self.segments == 1:
+            piece = np.zeros(len(sel.signed_distance), dtype=int)
+        else:
+            piece = np.minimum((sel.position * self.segments).astype(int), self.segments - 1)
+        pieces = []
+        for k in range(self.segments):
+            b, c = band[piece[band // ndof] == k], sur[piece[sur // ndof] == k]
+            if len(b) and len(c):
+                pieces.append((b, c, np.sign(sel.signed_distance[c // ndof])))
         zone = (sel.shape + sel.surround) > 0
         trans = np.zeros(n_dof, dtype=bool)
         trans[transverse::ndof] = True
-        return sur, side, zone, trans
+        return pieces, zone, trans
+
+    def _pnorm(self, x: np.ndarray) -> tuple[float, np.ndarray]:
+        """``(mean x^p)^(1/p)`` and its derivative with respect to each ``x_k``."""
+        x = np.maximum(x, 1e-15)
+        norm = float(np.mean(x**self.p) ** (1.0 / self.p))
+        return norm, x ** (self.p - 1.0) * norm ** (1.0 - self.p) / len(x)
 
     def responses(
         self, modes: Sequence[TargetMode], design: DesignState
@@ -293,35 +331,62 @@ class SignedPatternFormulation:
         dxbar = np.zeros((n_resp, len(design.xbar)))
         first = self.eta_ref is None
         if first:
-            self.eta_ref = []
+            self.eta_ref, self.ratio_ref = [], []
 
         obj = mismatch = zone_short = 0.0
         shape_ratio = var_ratio = sign_agree = eta_ratio = 0.0
+        worst_sign, worst_ratio = 1.0, 0.0
         for s, mode in enumerate(modes):
             sel, ref, w = mode.selection, mode.reference, mode.weight
             phi = mode.phi_full
-            sur, side, zone, trans = self._layout(sel, n_dof)
+            pieces, zone, trans = self._layout(sel, n_dof)
 
-            # Band ratio r = Avg(L) / Avg(L~), against the initial design's.
-            a_shp = AVERAGE.value(sel.shape, phi)
-            a_sur = AVERAGE.value(sel.surround, phi)
-            r0 = ref.avg_shape / ref.avg_surround
-            r = a_shp / a_sur
-            obj += w * r / r0
-            dphi[0, s] = w / r0 * (
-                AVERAGE.gradient(sel.shape, phi) / a_sur
-                - a_shp / a_sur**2 * AVERAGE.gradient(sel.surround, phi)
+            # Per-piece band ratio r_k and sign agreement c_k, with their
+            # gradients with respect to phi.
+            # Overall orientation: which side moves which way, judged on the
+            # whole surround, so a piece cannot agree with itself alone.
+            sigma = np.sign(sum(side @ phi[sur] for _, sur, side in pieces)) or 1.0
+            ratio, d_ratio, agree, d_agree = [], [], [], []
+            for band, sur, side in pieces:
+                a = float(phi[band] @ phi[band]) / len(band)
+                b = float(phi[sur] @ phi[sur]) / len(sur)
+                ratio.append(a / b)
+                g = np.zeros(n_dof)
+                g[band] = 2.0 * phi[band] / len(band) / b
+                g[sur] -= a / b**2 * 2.0 * phi[sur] / len(sur)
+                d_ratio.append(g)
+
+                q = phi[sur]
+                mag = np.sqrt(q**2 + self.delta**2)
+                S, A = side @ q, mag.sum()
+                a_k = sigma * S / A
+                agree.append(a_k * abs(a_k))
+                g = np.zeros(n_dof)
+                g[sur] = 2.0 * abs(a_k) * sigma * (side / A - S / A**2 * q / mag)
+                d_agree.append(g)
+            ratio, agree = np.array(ratio), np.array(agree)
+            if not self.piecewise_ratio:
+                band = np.concatenate([b for b, _, _ in pieces])
+                sur = np.concatenate([c for _, c, _ in pieces])
+                a = float(phi[band] @ phi[band]) / len(band)
+                b = float(phi[sur] @ phi[sur]) / len(sur)
+                ratio = np.array([a / b])
+                g = np.zeros(n_dof)
+                g[band] = 2.0 * phi[band] / len(band) / b
+                g[sur] -= a / b**2 * 2.0 * phi[sur] / len(sur)
+                d_ratio = [g]
+            if first:
+                self.ratio_ref.append(ratio.copy())
+            q_ratio = ratio / self.ratio_ref[s]
+
+            norm, weights = self._pnorm(q_ratio)
+            obj += w * norm
+            dphi[0, s] = w * sum(
+                wk / r0 * g for wk, r0, g in zip(weights, self.ratio_ref[s], d_ratio)
             )
-
-            # Sign agreement c = S^2 / A^2 across the target.
-            p = phi[sur]
-            mag = np.sqrt(p**2 + self.delta**2)
-            S, A = side @ p, mag.sum()
-            c = S**2 / A**2
-            mismatch += w * (1.0 - c)
-            g = np.zeros(n_dof)
-            g[sur] = -(2.0 * S / A**2 * side - 2.0 * S**2 / A**3 * p / mag)
-            dphi[1, s] = w * g
+            norm_m, weights_m = self._pnorm(1.0 - agree)
+            mismatch += w * norm_m
+            dphi[1, s] = -w * sum(wk * g for wk, g in zip(weights_m, d_agree))
 
             # Share of the transverse motion inside the controlled zone.
             Z = float(phi[zone] @ phi[zone])
@@ -335,21 +400,29 @@ class SignedPatternFormulation:
             g[trans] = -2.0 * phi[trans] * (zone[trans] * T - Z) / (T**2 * eta0)
             dphi[2, s] = w * g
 
-            shape_ratio += w * a_shp / ref.avg_shape
+            shape_ratio += w * AVERAGE.value(sel.shape, phi) / ref.avg_shape
             var_ratio += w * VARIANCE.value(sel.surround, phi) / ref.var_surround
-            sign_agree += w * c
+            if self.tau is not None:
+                dphi[3, s] = w / ref.var_surround * VARIANCE.gradient(sel.surround, phi)
+            sign_agree += w * (1.0 - norm_m)
             eta_ratio += w * eta / eta0
+            worst_sign = min(worst_sign, float(agree.min()))
+            worst_ratio = max(worst_ratio, float(q_ratio.max()))
 
         values[0] = obj
         values[1] = mismatch - self.kappa
         values[2] = zone_short
+        if self.tau is not None:
+            values[3] = var_ratio - self.tau
         if self.vstar is not None:
-            values[3], dxbar[3] = _volume_response(design, self.vstar)
+            values[-1], dxbar[-1] = _volume_response(design, self.vstar)
 
         diagnostics = {
             "obj": obj,
             "band_ratio": obj,
             "sign_agreement": sign_agree,
+            "worst_sign_agreement": worst_sign,
+            "worst_band_ratio": worst_ratio,
             "zone_energy_ratio": eta_ratio,
             # The paper's indicators, for plots and comparison with Eq. (15) runs.
             "avg_shape_ratio": shape_ratio,

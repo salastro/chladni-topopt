@@ -52,6 +52,11 @@ from chladni_topopt.formulations import (  # noqa: E402
     SignedPatternFormulation,
 )
 from chladni_topopt.io import save_design, save_history  # noqa: E402
+from chladni_topopt.physical_formulations import (  # noqa: E402
+    CorrelationFormulation,
+    EnergyKLFormulation,
+    TiltDistanceFormulation,
+)
 from chladni_topopt.levelset import LevelSetConfig, build_levelset_problem  # noqa: E402
 from chladni_topopt.metrics import nodal_line_fit  # noqa: E402
 from chladni_topopt.regularizers import count_holes  # noqa: E402
@@ -61,7 +66,14 @@ from chladni_topopt.postprocess import (  # noqa: E402
     figure_history,
     plot_selection,
 )
-from examples.shapes import letter_d, liang_t_stroke, liang_u_stroke  # noqa: E402
+from examples.shapes import (  # noqa: E402
+    letter_d,
+    letter_s,
+    letter_s_stroke,
+    liang_t_stroke,
+    liang_u_stroke,
+    u_curve,
+)
 
 ELEMENT = 0.02  # element size in metres, as in the paper's 100 x 120 mesh
 
@@ -71,11 +83,63 @@ LETTERS = {
     "d": ((2.0, 2.4), letter_d(cx=1.0, cy=1.2, width=1.0, height=1.2), (), 5, (4, 5)),
     "t": ((2.4, 2.0), (), liang_t_stroke(), 9, (5, 4)),
     "u": ((2.4, 2.0), (), liang_u_stroke(), 7, (5, 4)),
+    # The U as measured from Fig. 8(a) of the paper (300 dpi): centred on the
+    # plate, arms 0.86 m apart, from 1.64 m down to 0.43 m.
+    "u_paper": ((2.4, 2.0), (), liang_u_stroke(cx=1.21, r=0.43, bottom=0.43, top=1.64), 10, (5, 4)),
+    # The U extended to the top edge, as in open_curve.py: a nodal line must
+    # end on the boundary, and this one does.  Drawn for whichever plate is
+    # used (see --plate).
+    "u_ext": (
+        (2.0, 2.4),
+        (),
+        lambda lx, ly: u_curve(cx=lx / 2, width=1.2, bottom=ly - 1.4, plate=(lx, ly)),
+        6,
+        (4, 5),
+    ),
+    # The S run out to the left and right edges, as in open_curve.py; the
+    # density method's carrier for it is mode 13.
+    "s": (
+        (2.0, 2.4),
+        (),
+        lambda lx, ly: letter_s(cx=lx / 2, cy=ly / 2, radius=0.4, plate=(lx, ly), hook=70.0),
+        13,
+        (4, 5),
+    ),
+    # The S as drawn, without the tails to the edges.
+    "s_norm": (
+        (2.0, 2.4),
+        (),
+        lambda lx, ly: letter_s_stroke(cx=lx / 2, cy=ly / 2, radius=0.4, hook=70.0),
+        13,
+        (4, 5),
+    ),
 }
+
+
+def make_formulation(args: argparse.Namespace):
+    if args.loss == "signed":
+        return SignedPatternFormulation(
+            vstar=args.vstar, kappa=args.kappa, eta_min=args.eta_min, tau=args.tau,
+            segments=args.segments, p=args.p,
+            piecewise_ratio=not args.global_ratio,
+        )
+    if args.loss == "paper":
+        return ConstraintFormulation(vstar=args.vstar)
+    common = dict(gamma=args.gamma, radius=args.zone_radius, vstar=args.vstar)
+    if args.loss == "correlation":
+        return CorrelationFormulation(**common)
+    if args.loss == "tilt":
+        return TiltDistanceFormulation(source=args.tilt_source, **common)
+    return EnergyKLFormulation(**common)
 
 
 def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfig]:
     (lx, ly), loops, curves, mode, holes = LETTERS[args.shape]
+    if args.plate is not None and (args.plate == "sideways") != (lx > ly):
+        # Turn the plate (and its hole grid) the other way round.
+        lx, ly, holes = ly, lx, holes[::-1]
+    if callable(curves):
+        curves = curves(lx, ly)
     domain = None
     mesh = MeshConfig(
         lx=lx, ly=ly, nx=round(lx / ELEMENT), ny=round(ly / ELEMENT), thickness=0.2
@@ -97,12 +161,8 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
             )
         ],
         mesh=mesh,
-        formulation=(
-            SignedPatternFormulation(vstar=args.vstar)
-            if args.loss == "signed"
-            else ConstraintFormulation(vstar=args.vstar)
-        ),
-        optimizer=OptimizerConfig(max_iterations=args.iterations),
+        formulation=make_formulation(args),
+        optimizer=OptimizerConfig(max_iterations=args.iterations, tol=args.tol),
         solver=args.solver,
         **extra,
     )
@@ -120,6 +180,11 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", choices=sorted(LETTERS), default="d")
+    parser.add_argument(
+        "--plate", choices=["upright", "sideways"], default=None,
+        help="plate orientation (default per letter); only shapes drawn for "
+        "either plate (u_ext) should be turned",
+    )
     parser.add_argument("--update", choices=["hj", "adamw"], default="hj")
     parser.add_argument("--quick", action="store_true", help="half-resolution preview run")
     parser.add_argument("--mode", type=int, default=None, help="carrier mode, 1-based (default per letter)")
@@ -145,9 +210,53 @@ def main() -> None:
         help="void margin round the plate, in metres, so the outline can grow (0: mesh = plate)",
     )
     parser.add_argument(
-        "--loss", choices=["signed", "paper"], default="signed",
+        "--tol", type=float, default=OptimizerConfig.tol,
+        help="convergence: relative objective change over the window, once feasible",
+    )
+    parser.add_argument(
+        "--kappa", type=float, default=SignedPatternFormulation.kappa,
+        help="signed loss: allowed sign mismatch, 1 - c <= kappa",
+    )
+    parser.add_argument(
+        "--segments", type=int, default=SignedPatternFormulation.segments,
+        help="signed loss: judge the target in this many pieces along its length",
+    )
+    parser.add_argument(
+        "--p", type=float, default=SignedPatternFormulation.p,
+        help="signed loss: p-norm over the pieces (large p: the worst piece counts)",
+    )
+    parser.add_argument(
+        "--global-ratio", action="store_true",
+        help="signed loss: keep the band-ratio objective on the whole curve; "
+        "only the sign constraint is piecewise",
+    )
+    parser.add_argument(
+        "--eta-min", type=float, default=SignedPatternFormulation.eta_min,
+        help="signed loss: least share of the initial zone energy to keep",
+    )
+    parser.add_argument(
+        "--tau", type=float, default=None,
+        help="signed loss: also cap the surround variance at tau times its "
+        "initial value (Eq. 14 of the paper; off by default)",
+    )
+    parser.add_argument(
+        "--loss", choices=["signed", "paper", "correlation", "tilt", "kl"], default="signed",
         help="signed: scale-free band ratio + sign agreement + zone-energy guard; "
-        "paper: Eq. (15) of Xue et al.",
+        "paper: Eq. (15) of Xue et al.; correlation / tilt / kl: the physical "
+        "losses of chladni_topopt.physical_formulations",
+    )
+    parser.add_argument(
+        "--gamma", type=float, default=CorrelationFormulation.gamma,
+        help="physical losses: least kinetic energy per unit mass near the target, "
+        "relative to the plate average",
+    )
+    parser.add_argument(
+        "--zone-radius", type=float, default=CorrelationFormulation.radius,
+        help="physical losses: half-width of the zone round the target, metres",
+    )
+    parser.add_argument(
+        "--tilt-source", choices=["w", "theta"], default="w",
+        help="tilt loss: slope across the target from w or from the Mindlin rotations",
     )
     parser.add_argument(
         "--vstar", type=float, default=None,
@@ -241,9 +350,18 @@ def main() -> None:
             f"{name:18s} {value:+.4f}  (<= 0 is met)\n"
             for name, value in zip(formulation.constraint_names, final.constraints)
         )
-        + f"Avg(L, phi) ratio  {final.diagnostics['avg_shape_ratio']:.4f}  (the paper's indicator)\n"
         + (
-            f"sign agreement     {final.diagnostics['sign_agreement']:.4f}\n"
+            f"Avg(L, phi) ratio  {final.diagnostics['avg_shape_ratio']:.4f}  (the paper's indicator)\n"
+            if "avg_shape_ratio" in final.diagnostics
+            else "".join(
+                f"{key:20s} {final.diagnostics[key]:.4f}\n"
+                for key in ("correlation_r2", "tilt_distance_mm", "kl", "energy_density_ratio",
+                            "level_drop_db", "momentum_balance")
+            )
+        )
+        + (
+            f"sign agreement     {final.diagnostics['sign_agreement']:.4f}"
+            f"  (worst piece {final.diagnostics['worst_sign_agreement']:+.4f})\n"
             f"zone energy        {final.diagnostics['zone_energy_ratio']:.4f} of the initial\n"
             if "sign_agreement" in final.diagnostics else ""
         )

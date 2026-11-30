@@ -261,11 +261,19 @@ def plot_indicators(history: History, ax=None, theme: PlotTheme = THEME):
     """
     ax = ax or plt.gca()
     it = np.arange(1, len(history) + 1)
-    series = [
-        ("objective", history.objective, theme.series[0]),
-        (r"Avg$(L,\phi)$ ratio", history.diagnostic("avg_shape_ratio"), theme.series[1]),
-        (r"Var$(\tilde{L},\phi)$ ratio", history.diagnostic("var_surround_ratio"), theme.series[2]),
-    ]
+    keys = history.records[0].diagnostics if len(history) else {}
+    if "avg_shape_ratio" in keys:
+        series = [
+            ("objective", history.objective, theme.series[0]),
+            (r"Avg$(L,\phi)$ ratio", history.diagnostic("avg_shape_ratio"), theme.series[1]),
+            (r"Var$(\tilde{L},\phi)$ ratio", history.diagnostic("var_surround_ratio"), theme.series[2]),
+        ]
+    else:  # the physical losses
+        series = [
+            ("objective", history.objective, theme.series[0]),
+            (r"$1-\rho^2$", 1.0 - history.diagnostic("correlation_r2"), theme.series[1]),
+            ("energy density ratio", history.diagnostic("energy_density_ratio"), theme.series[2]),
+        ]
     for label, values, color in series:
         ax.plot(it, np.maximum(values, 1e-6), color=color, lw=2.0, label=label)
         ax.annotate(

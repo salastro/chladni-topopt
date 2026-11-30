@@ -115,6 +115,12 @@ class RegularizedFormulation:
     def constraint_names(self) -> tuple[str, ...]:
         return self.inner.constraint_names
 
+    def bind(self, assembler, material):
+        bind = getattr(self.inner, "bind", None)
+        if bind is not None:
+            bind(assembler, material)
+        return self
+
     def responses(self, modes: list[TargetMode], design: DesignState) -> Responses:
         base = self.inner.responses(modes, design)
         value, grad = self.perimeter(design.xbar)

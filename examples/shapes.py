@@ -418,9 +418,14 @@ def liang_t_stroke(n: int = 120) -> list[np.ndarray]:
     return [bar, stem]
 
 
-def liang_u_stroke(n: int = 240) -> list[np.ndarray]:
-    """The U of Case 2: arms 0.8 m apart, from y = 1.8 m down to a round bottom at 0.2 m."""
-    cx, r, bottom, top = 1.0, 0.4, 0.2, 1.8
+def liang_u_stroke(
+    n: int = 240, cx: float = 1.0, r: float = 0.4, bottom: float = 0.2, top: float = 1.8
+) -> list[np.ndarray]:
+    """The U of Case 2: arms ``2 r`` apart, from ``top`` down to a round bottom at ``bottom``.
+
+    The defaults are an early estimate.  Measured from Fig. 8(a) of Xue et al.
+    the U is ``cx=1.21, r=0.43, bottom=0.43, top=1.64`` (see ``u_paper``).
+    """
     centre_y = bottom + r
     theta = np.linspace(np.pi, 2.0 * np.pi, n // 2)
     arc = np.column_stack([cx + r * np.cos(theta), centre_y + r * np.sin(theta)])
@@ -428,3 +433,21 @@ def liang_u_stroke(n: int = 240) -> list[np.ndarray]:
     left = np.column_stack([np.full_like(arm_y, cx - r), arm_y])
     right = np.column_stack([np.full_like(arm_y, cx + r), arm_y[::-1]])
     return [np.vstack([left, arc, right])]
+
+
+def letter_s_stroke(
+    cx: float, cy: float, radius: float, hook: float = 70.0, n: int = 160
+) -> list[np.ndarray]:
+    """The S as drawn: :func:`letter_s` without the tails to the plate edges.
+
+    Two arcs of ``radius`` meeting at ``(cx, cy)``, each ending ``hook``
+    degrees short of pointing straight down (top) or up (bottom).  A nodal
+    line cannot stop at those ends, so the plate has to continue it somehow;
+    the target only says where the letter itself should be.  Returns one open
+    curve.
+    """
+    centre = np.array([cx, cy])
+    theta = np.radians(np.linspace(270.0, hook, n))
+    upper = centre + np.array([0.0, radius]) + radius * np.column_stack([np.cos(theta), np.sin(theta)])
+    lower = 2.0 * centre - upper
+    return [np.vstack([lower[::-1], upper[1:]])]

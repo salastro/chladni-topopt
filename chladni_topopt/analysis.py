@@ -74,6 +74,11 @@ class ChladniAnalysis:
             self.element_volumes = np.full(mesh.n_elem, mesh.elem_area)
         if len(self.selections) != len(self.trackers):
             raise ValueError("need one mode tracker per target pattern")
+        # Formulations built on physical measures (mass, kinetic energy) need
+        # the element matrices and the material law.
+        bind = getattr(self.formulation, "bind", None)
+        if bind is not None:
+            bind(self.assembler, self.material)
         self.sensitivity = AdjointEigenvectorSensitivity(
             assembler=self.assembler,
             dofs=self.dofs,

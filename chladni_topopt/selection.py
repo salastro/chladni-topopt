@@ -28,6 +28,7 @@ from typing import Sequence
 
 import numpy as np
 from matplotlib.path import Path
+from scipy.spatial import cKDTree
 
 from .bc import DofSet
 from .mesh import StructuredQuadMesh
@@ -45,6 +46,11 @@ class SelectionVectors:
     signed_distance: np.ndarray
     loops: tuple[np.ndarray, ...]
     open_curves: tuple[np.ndarray, ...] = ()
+    #: Where along the target each node's nearest target point lies, as a
+    #: fraction of the target's total length in ``[0, 1)``: loops first, then
+    #: open curves, each in the order of its points.  Lets a formulation judge
+    #: the target piece by piece instead of only on average.
+    position: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if not self.shape.any():
@@ -153,6 +159,33 @@ def signed_distance_to_target(
     return result
 
 
+def position_along_target(
+    points: np.ndarray,
+    loops: Sequence[np.ndarray] = (),
+    open_curves: Sequence[np.ndarray] = (),
+    spacing: float = 0.005,
+) -> np.ndarray:
+    """Arc-length position of each point's nearest target point, in ``[0, 1)``.
+
+    The target's curves are laid end to end (loops first, closed, then open
+    curves) and sampled every ``spacing`` metres; each point takes the
+    normalised arc length of its nearest sample.
+    """
+    samples, arclength, offset = [], [], 0.0
+    for curve, closed in [(c, True) for c in loops] + [(c, False) for c in open_curves]:
+        a, b = _segments(curve, closed)
+        for start, stop in zip(a, b):
+            length = float(np.linalg.norm(stop - start))
+            n = max(int(np.ceil(length / spacing)), 1)
+            t = np.arange(n) / n
+            samples.append(start + t[:, None] * (stop - start))
+            arclength.append(offset + t * length)
+            offset += length
+    samples, arclength = np.vstack(samples), np.concatenate(arclength)
+    _, nearest = cKDTree(samples).query(points)
+    return np.minimum(arclength[nearest] / offset, np.nextafter(1.0, 0.0))
+
+
 def signed_distance_to_loops(
     points: np.ndarray, loops: Sequence[np.ndarray]
 ) -> np.ndarray:
@@ -210,6 +243,7 @@ def build_selection_vectors(
         signed_distance=signed,
         loops=tuple(np.asarray(loop, dtype=float) for loop in loops),
         open_curves=tuple(np.asarray(c, dtype=float) for c in open_curves),
+        position=position_along_target(coords, loops, open_curves),
     )
 
 
