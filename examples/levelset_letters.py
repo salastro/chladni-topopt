@@ -62,7 +62,17 @@ from chladni_topopt.postprocess import (  # noqa: E402
     figure_history,
     plot_selection,
 )
-from examples.shapes import hi_block_loops, hi_curves, hi_loops, letter_d, liang_t_stroke, liang_u_stroke  # noqa: E402
+from examples.shapes import (  # noqa: E402
+    hi_block_loops,
+    hi_curves,
+    hi_loops,
+    letter_d,
+    letter_s,
+    letter_s_stroke,
+    liang_t_stroke,
+    liang_u_stroke,
+    u_curve,
+)
 
 ELEMENT = 0.02  # element size in metres, as in the paper's 100 x 120 mesh
 
@@ -72,6 +82,35 @@ LETTERS = {
     "d": ((2.0, 2.4), letter_d(cx=1.0, cy=1.2, width=1.0, height=1.2), (), 5, (4, 5)),
     "t": ((2.4, 2.0), (), liang_t_stroke(), 9, (5, 4)),
     "u": ((2.4, 2.0), (), liang_u_stroke(), 7, (5, 4)),
+    # The U as measured from Fig. 8(a) of the paper (300 dpi): centred on the
+    # plate, arms 0.86 m apart, from 1.64 m down to 0.43 m.
+    "u_paper": ((2.4, 2.0), (), liang_u_stroke(cx=1.21, r=0.43, bottom=0.43, top=1.64), 10, (5, 4)),
+    # The U extended to the top edge: a nodal line must end on the boundary,
+    # and this one does.  Drawn for whichever plate is used (see --plate).
+    "u_ext": (
+        (2.0, 2.4),
+        (),
+        lambda lx, ly: u_curve(cx=lx / 2, width=1.2, bottom=ly - 1.4, plate=(lx, ly)),
+        6,
+        (4, 5),
+    ),
+    # The S run out to the left and right edges; the density method's carrier
+    # for it is mode 13.
+    "s": (
+        (2.0, 2.4),
+        (),
+        lambda lx, ly: letter_s(cx=lx / 2, cy=ly / 2, radius=0.4, plate=(lx, ly), hook=70.0),
+        13,
+        (4, 5),
+    ),
+    # The S as drawn, without the tails to the edges.
+    "s_norm": (
+        (2.0, 2.4),
+        (),
+        lambda lx, ly: letter_s_stroke(cx=lx / 2, cy=ly / 2, radius=0.4, hook=70.0),
+        13,
+        (4, 5),
+    ),
     "ts": ((2.4, 2.0), (), liang_t_stroke(stem_x=1.2), 7, (5, 4)),
     "hib": ((2.4, 2.0), hi_block_loops(), (), 7, (5, 4)),
     "hh": ((2.4, 2.0), hi_block_loops(cx=1.2)[:1], (), 7, (5, 4)),
@@ -98,6 +137,11 @@ TUNED = {
 
 def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfig]:
     (lx, ly), loops, curves, mode, holes = LETTERS[args.shape]
+    if args.plate is not None and (args.plate == "sideways") != (lx > ly):
+        # Turn the plate (and its hole grid) the other way round.
+        lx, ly, holes = ly, lx, holes[::-1]
+    if callable(curves):
+        curves = curves(lx, ly)
     domain = None
     mesh = MeshConfig(
         lx=lx, ly=ly, nx=round(lx / ELEMENT), ny=round(ly / ELEMENT), thickness=0.2
@@ -126,9 +170,13 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
         formulation=(
             SignedPatternFormulation(vstar=args.vstar)
             if args.loss == "signed"
-            else ConstraintFormulation(vstar=args.vstar)
+            else ConstraintFormulation(
+                eps=args.eps,
+                tau=ConstraintFormulation.tau if args.tau is None else args.tau,
+                vstar=args.vstar,
+            )
         ),
-        optimizer=OptimizerConfig(max_iterations=args.iterations),
+        optimizer=OptimizerConfig(max_iterations=args.iterations, tol=args.tol),
         solver=args.solver,
         **extra,
     )
@@ -173,6 +221,25 @@ def apply_overrides(config, levelset, overrides):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shape", choices=sorted(LETTERS), default="d")
+    parser.add_argument(
+        "--plate", choices=["upright", "sideways"], default=None,
+        help="plate orientation (default per letter); only shapes drawn for "
+        "either plate (u_ext, s, s_norm) should be turned",
+    )
+    parser.add_argument(
+        "--tol", type=float, default=OptimizerConfig.tol,
+        help="convergence: relative objective change over the window, once feasible "
+        "(the paper's runs use 1e-4)",
+    )
+    parser.add_argument(
+        "--eps", type=float, default=ConstraintFormulation.eps,
+        help="paper loss: cap on the band amplitude relative to the initial design",
+    )
+    parser.add_argument(
+        "--tau", type=float, default=None,
+        help="paper loss: cap on the surround variance relative to the initial design "
+        f"(default {ConstraintFormulation.tau})",
+    )
     parser.add_argument("--update", choices=["hj", "adamw"], default="hj")
     parser.add_argument("--quick", action="store_true", help="half-resolution preview run")
     parser.add_argument("--mode", type=int, default=None, help="carrier mode, 1-based (default per letter)")
