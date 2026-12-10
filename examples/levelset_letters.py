@@ -29,6 +29,7 @@ Results go to ``results/levelset_<shape>_<update>/``.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import sys
 from pathlib import Path
 
@@ -61,7 +62,7 @@ from chladni_topopt.postprocess import (  # noqa: E402
     figure_history,
     plot_selection,
 )
-from examples.shapes import letter_d, liang_t_stroke, liang_u_stroke  # noqa: E402
+from examples.shapes import hi_block_loops, hi_curves, hi_loops, letter_d, liang_t_stroke, liang_u_stroke  # noqa: E402
 
 ELEMENT = 0.02  # element size in metres, as in the paper's 100 x 120 mesh
 
@@ -71,6 +72,27 @@ LETTERS = {
     "d": ((2.0, 2.4), letter_d(cx=1.0, cy=1.2, width=1.0, height=1.2), (), 5, (4, 5)),
     "t": ((2.4, 2.0), (), liang_t_stroke(), 9, (5, 4)),
     "u": ((2.4, 2.0), (), liang_u_stroke(), 7, (5, 4)),
+    "ts": ((2.4, 2.0), (), liang_t_stroke(stem_x=1.2), 7, (5, 4)),
+    "hib": ((2.4, 2.0), hi_block_loops(), (), 7, (5, 4)),
+    "hh": ((2.4, 2.0), hi_block_loops(cx=1.2)[:1], (), 7, (5, 4)),
+    "hi_only": ((2.4, 2.0), hi_block_loops()[1:], (), 7, (5, 4)),
+    "hh2": ((2.4, 2.0), hi_block_loops(leg=0.5, h_width=1.4, bar=0.45, h_height=1.4)[:1], (), 7, (5, 4)),
+    "hil": ((2.4, 2.0), hi_loops(), (), 7, (5, 4)),
+    "hi": ((2.4, 2.0), (), hi_curves(), 7, (5, 4)),
+}
+
+
+TUNED = {
+    "d": {"set": []},
+    "u": {"set": ["ls.perimeter_weight=0.0", "ls.step=0.016", "ls.width=0.04"]},
+    "ts": {
+        "mode": 7,
+        "side_mode": "parity",
+        "set": [
+            "ls.perimeter_weight=0.0", "ls.hole_radius=0.45", "ls.smooth_length=0.04",
+            "ls.step_min=0.001", "ls.symmetric=true", "ls.slot_extensions=true", "ls.slot_start=0.24",
+        ],
+    },
 }
 
 
@@ -94,6 +116,10 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
                 loops=tuple(loops),
                 open_curves=tuple(curves),
                 mode_index=(args.mode or mode) - 1,
+                side_reach_elements=args.side_reach,
+                side_mode=args.side_mode,
+                complete_surround=args.complete_surround,
+                **({"band_elements": args.band_elements} if args.band_elements else {}),
             )
         ],
         mesh=mesh,
@@ -114,7 +140,34 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
         perimeter_weight=args.perimeter_weight,
         live_edge=args.live_edge,
     )
-    return (config.coarsen(2) if args.quick else config), levelset
+    config = config.coarsen(2) if args.quick else config
+    return config, apply_overrides(config, levelset, args.set)
+
+
+def _coerce(current, text: str):
+    if isinstance(current, bool):
+        return text.lower() in ("1", "true", "yes")
+    if isinstance(current, tuple):
+        return tuple(type(c)(t) for c, t in zip(current, text.lower().split("x")))
+    return type(current)(text)
+
+
+def apply_overrides(config, levelset, overrides):
+    changes = {}
+    for item in overrides or []:
+        key, _, text = item.partition("=")
+        scope, _, name = key.partition(".")
+        if scope == "ls":
+            if not hasattr(levelset, name):
+                raise SystemExit(f"unknown level-set parameter {name!r}")
+            changes[name] = _coerce(getattr(levelset, name), text)
+        elif scope == "loss":
+            if not hasattr(config.formulation, name):
+                raise SystemExit(f"unknown loss parameter {name!r}")
+            setattr(config.formulation, name, _coerce(getattr(config.formulation, name), text))
+        else:
+            raise SystemExit(f"--set expects ls.<name>=<value> or loss.<name>=<value>, got {item!r}")
+    return replace(levelset, **changes) if changes else levelset
 
 
 def main() -> None:
@@ -150,6 +203,37 @@ def main() -> None:
         "paper: Eq. (15) of Xue et al.",
     )
     parser.add_argument(
+        "--set", action="append", default=[], metavar="ls.NAME=VALUE",
+        help="override a LevelSetConfig field (ls.NAME) or a loss field (loss.NAME); repeatable",
+    )
+    parser.add_argument(
+        "--tuned", action="store_true",
+        help="apply the best settings found for this letter (see TUNED in this file); explicit flags win",
+    )
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="keep the run state in OUTDIR/state.pkl every 10 iterations and continue from it if present",
+    )
+    parser.add_argument(
+        "--band-elements", type=float, default=None,
+        help="band half-width in full-mesh elements (default 1 = 0.02 m); --quick halves it "
+        "but not below one element, so the quick mesh's band is 0.04 m",
+    )
+    parser.add_argument(
+        "--side-mode", choices=["nearest", "parity"], default="nearest",
+        help="signed loss: side of the target from the nearest part, or a two-colouring "
+        "of the plate with open curves continued to the boundary",
+    )
+    parser.add_argument(
+        "--complete-surround", action="store_true",
+        help="build the surround zone around the open curves' continuations to the plate boundary too",
+    )
+    parser.add_argument(
+        "--side-reach", type=float, default=0.0,
+        help="signed loss: drop nodes where two parts of the target within this many "
+        "elements disagree on the side (0: keep all)",
+    )
+    parser.add_argument(
         "--vstar", type=float, default=None,
         help="cap on the solid fraction of the mesh (default: no cap)",
     )
@@ -163,6 +247,15 @@ def main() -> None:
         help="refresh the figures every N iterations while running (0 to disable)",
     )
     args = parser.parse_args()
+    if args.tuned:
+        preset = TUNED.get(args.shape)
+        if preset is None:
+            raise SystemExit(f"no tuned preset for --shape {args.shape}; tuned letters: {', '.join(sorted(TUNED))}")
+        if args.mode is None:
+            args.mode = preset.get("mode")
+        if args.side_mode == "nearest":
+            args.side_mode = preset.get("side_mode", args.side_mode)
+        args.set = preset["set"] + list(args.set)
     if args.outdir is None:
         args.outdir = Path("results") / f"levelset_{args.shape}_{args.update}"
 
@@ -187,6 +280,8 @@ def main() -> None:
 
     outdir = args.outdir
     outdir.mkdir(parents=True, exist_ok=True)
+    if args.resume:
+        problem.driver.state_path = outdir / "state.pkl"
     if args.checkpoint:
         problem.driver.callbacks = [
             FigureCheckpoint(

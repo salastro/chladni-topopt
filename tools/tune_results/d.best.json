@@ -1,0 +1,20 @@
+{
+ "params": {
+  "ls.perimeter_weight": 0.2,
+  "ls.hole_radius": 0.35,
+  "ls.step": 0.008,
+  "ls.smooth_length": 0.057,
+  "ls.width": 0.08,
+  "loss.kappa": 0.05,
+  "loss.eta_min": 0.5,
+  "ls.holes": "4x5",
+  "mode": 5
+ },
+ "ok": true,
+ "traced": 94.6,
+ "stray": 0.0,
+ "gap_mm": 17.5,
+ "converged": true,
+ "iterations": 214,
+ "seconds": 141
+}

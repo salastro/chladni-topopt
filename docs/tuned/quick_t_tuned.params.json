@@ -1,0 +1,14 @@
+{
+ "ls.perimeter_weight": 0.0,
+ "ls.hole_radius": 0.45,
+ "ls.step": 0.008,
+ "ls.smooth_length": 0.04,
+ "ls.width": 0.08,
+ "loss.kappa": 0.05,
+ "loss.eta_min": 0.5,
+ "ls.holes": "5x4",
+ "mode": 7,
+ "side_mode": "parity",
+ "side_reach": 0.0,
+ "ls.step_min": 0.001
+}

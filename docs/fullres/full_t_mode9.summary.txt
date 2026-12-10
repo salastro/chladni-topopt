@@ -1,0 +1,12 @@
+converged=True after 469 iterations
+objective          0.2415
+sign_mismatch      -0.0066  (<= 0 is met)
+zone_energy        -0.2269  (<= 0 is met)
+Avg(L, phi) ratio  0.0417  (the paper's indicator)
+sign agreement     0.9566
+zone energy        0.7269 of the initial
+solid fraction     0.4782  (no cap)
+target frequency   741.69 Hz  (spectrum position 9)
+nodal line fit     traced 100.0%  stray 0.28  mean gap   7.8 mm  worst  19.2 mm  (holes masked)
+holes              14  (perimeter 0.944 of the initial)
+written to results/full_paper_t/t_mode9_stepmin/  (replot any time: python examples/plot_result.py results/full_paper_t/t_mode9_stepmin)

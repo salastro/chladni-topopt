@@ -100,6 +100,9 @@ class TargetConfig:
     gap_elements: float = 2.0
     surround_elements: float = 8.0
     open_curves: Sequence[np.ndarray] = ()
+    side_reach_elements: float = 0.0
+    side_mode: str = "nearest"
+    complete_surround: bool = False
 
     def __post_init__(self) -> None:
         if not len(self.loops) and not len(self.open_curves):
@@ -267,7 +270,7 @@ class CommonParts:
         return 0.5 * (self.mesh.dx + self.mesh.dy)
 
 
-def build_common(config: ProblemConfig, verbose: bool = True) -> CommonParts:
+def build_common(config: ProblemConfig, verbose: bool = True, bounds=None) -> CommonParts:
     """Mesh, element, supports, assembler, targets and solver backend."""
     factorizer = make_factorizer(config.solver)
     n_modes = max(
@@ -297,6 +300,10 @@ def build_common(config: ProblemConfig, verbose: bool = True) -> CommonParts:
                 surround=target.surround_elements * unit,
                 transverse_dof=element.transverse_dof,
                 open_curves=target.open_curves,
+                side_reach=target.side_reach_elements * unit,
+                side_mode=target.side_mode,
+                complete_surround=target.complete_surround,
+                bounds=bounds,
             )
         )
         trackers.append(MACTracker(index=target.mode_index))

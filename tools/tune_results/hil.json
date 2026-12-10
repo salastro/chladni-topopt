@@ -1,0 +1,149 @@
+[
+ {
+  "ok": true,
+  "traced": 15.2,
+  "stray": 0.12,
+  "gap_mm": 219.1,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 5,
+   "ls.step_min": 0.001
+  },
+  "seconds": 376
+ },
+ {
+  "ok": true,
+  "traced": 13.3,
+  "stray": 0.11,
+  "gap_mm": 233.8,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 4,
+   "ls.step_min": 0.001
+  },
+  "seconds": 377
+ },
+ {
+  "ok": true,
+  "traced": 15.1,
+  "stray": 0.14,
+  "gap_mm": 219.6,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 6,
+   "ls.step_min": 0.001
+  },
+  "seconds": 399
+ },
+ {
+  "ok": true,
+  "traced": 14.2,
+  "stray": 0.12,
+  "gap_mm": 216.3,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 7,
+   "ls.step_min": 0.001
+  },
+  "seconds": 404
+ },
+ {
+  "ok": true,
+  "traced": 15.9,
+  "stray": 0.16,
+  "gap_mm": 205.4,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 8,
+   "ls.step_min": 0.001
+  },
+  "seconds": 408
+ },
+ {
+  "ok": true,
+  "traced": 14.3,
+  "stray": 0.15,
+  "gap_mm": 217.2,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 9,
+   "ls.step_min": 0.001
+  },
+  "seconds": 411
+ },
+ {
+  "ok": true,
+  "traced": 15.3,
+  "stray": 0.19,
+  "gap_mm": 197.0,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 10,
+   "ls.step_min": 0.001
+  },
+  "seconds": 425
+ }
+]

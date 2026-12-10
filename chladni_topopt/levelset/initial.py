@@ -94,3 +94,48 @@ def target_corridor(
     """
     dist = selection.signed_distance  # one value per node
     return np.flatnonzero(np.abs(dist) <= half_width)
+
+
+def extension_slots(
+    mesh: StructuredQuadMesh,
+    selection: SelectionVectors,
+    start: float,
+    half_width: float,
+) -> np.ndarray:
+    from ..selection import _extend_to_box
+
+    coords = mesh.node_coords()
+    lo, hi = coords.min(axis=0), coords.max(axis=0)
+    hit = np.zeros(len(coords), dtype=bool)
+    for curve in selection.open_curves:
+        ext = _extend_to_box(curve, lo, hi)
+        n_front = len(ext) - len(curve)
+        pieces = []
+        if np.linalg.norm(ext[0] - curve[0]) > 0:
+            pieces.append((curve[0], ext[0]))
+        if np.linalg.norm(ext[-1] - curve[-1]) > 0:
+            pieces.append((curve[-1], ext[-1]))
+        for end, far in pieces:
+            d = far - end
+            length = np.linalg.norm(d)
+            u = d / length
+            a = end + start * u
+            if start >= length:
+                continue
+            t = np.clip(((coords - a) @ u) / max(length - start, 1e-12), 0.0, 1.0)
+            closest = a + t[:, None] * (far - a)
+            hit |= np.linalg.norm(coords - closest, axis=1) <= half_width
+    return np.flatnonzero(hit)
+
+
+def mirror_nodes(mesh: StructuredQuadMesh) -> np.ndarray:
+    from scipy.spatial import cKDTree
+
+    xy = mesh.node_coords()
+    x_mid = 0.5 * (xy[:, 0].min() + xy[:, 0].max())
+    image = xy.copy()
+    image[:, 0] = 2.0 * x_mid - xy[:, 0]
+    dist, mirror = cKDTree(xy).query(image)
+    if dist.max() > 1e-9 * max(1.0, float(xy.max())):
+        raise ValueError("mesh is not symmetric about its vertical centre line")
+    return mirror

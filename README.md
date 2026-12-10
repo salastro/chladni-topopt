@@ -1,5 +1,12 @@
 # Chladni-pattern topology optimization
 
+> **About the added work.** Fixes and tuned settings are added for the level-set method (a stopping-rule fix,
+> parity side signs and mirror symmetry for the T, resumable runs, `--tuned` presets for D, U and the symmetric T).
+> What did and did not work is also recorded (the cursive and block "Hi" do not). See
+> [`docs/WHAT_WAS_DONE.md`](docs/WHAT_WAS_DONE.md) and [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
+> The sections below are the original README; a few of its statements are marked superseded.
+
+
 [![tests](https://github.com/salastro/chladni-topopt/actions/workflows/tests.yml/badge.svg)](https://github.com/salastro/chladni-topopt/actions/workflows/tests.yml)
 
 This is a Python reimplementation of
@@ -597,11 +604,11 @@ three runs met the convergence test.
 
 The D's 59% undersells it. The line has no breaks, but stretches of the target
 cross holes, and the metric masks those out. The U worked on the quick mesh
-(61%) and not at full resolution. The Heaviside width and the CFL step are set
-in element widths, so halving the element halves their physical size too. The
-full run is therefore a different problem from the preview. The density method
-avoids this by scaling its widths in `coarsen()`. The U needs its own tuning at
-full resolution, or widths fixed in metres.
+(61%) and not at full resolution. *(Superseded.)* The explanation that used
+to stand here, widths set in element widths, no longer applies: commit
+`2e128c3` put the Heaviside width, step and smoothing length in metres. The
+table above was measured with the paper loss before the signed loss existed;
+for measurements of the current code see `docs/MEASUREMENTS.md`.
 
 ### Keeping holes off the line, fewer holes, a moving outline
 

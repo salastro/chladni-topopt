@@ -1,0 +1,12 @@
+converged=False after 600 iterations
+objective          0.0064
+sign_mismatch      -0.0486  (<= 0 is met)
+zone_energy        -0.5108  (<= 0 is met)
+Avg(L, phi) ratio  0.0055  (the paper's indicator)
+sign agreement     0.9986
+zone energy        1.0108 of the initial
+solid fraction     0.4335  (no cap)
+target frequency   503.16 Hz  (spectrum position 8)
+nodal line fit     traced 100.0%  stray 0.04  mean gap   7.9 mm  worst  23.8 mm  (holes masked)
+holes              9
+written to results/full_validation/val_u/  (replot any time: python examples/plot_result.py results/full_validation/val_u)

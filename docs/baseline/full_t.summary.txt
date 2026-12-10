@@ -1,0 +1,14 @@
+it  600 | obj    1.18154 | g [+1.276e-01 -3.360e-02] | vol 0.4663 | f  633.23 Hz | mode [8] | beta   nan | err    --  
+
+converged=False after 600 iterations
+objective          1.1815
+sign_mismatch      +0.1276  (<= 0 is met)
+zone_energy        -0.0336  (<= 0 is met)
+Avg(L, phi) ratio  0.4527  (the paper's indicator)
+sign agreement     0.8224
+zone energy        0.5336 of the initial
+solid fraction     0.4663  (no cap)
+target frequency   633.23 Hz  (spectrum position 9)
+nodal line fit     traced  40.4%  stray 0.62  mean gap  88.5 mm  worst 224.6 mm  (holes masked)
+holes              13  (perimeter 0.942 of the initial)
+written to results/full_t/  (replot any time: python examples/plot_result.py results/full_t)

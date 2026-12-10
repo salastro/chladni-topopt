@@ -1,0 +1,12 @@
+converged=False after 600 iterations
+objective          0.0261
+sign_mismatch      -0.0483  (<= 0 is met)
+zone_energy        -0.2580  (<= 0 is met)
+Avg(L, phi) ratio  0.0218  (the paper's indicator)
+sign agreement     0.9983
+zone energy        0.7580 of the initial
+solid fraction     0.4603  (no cap)
+target frequency   497.93 Hz  (spectrum position 8)
+nodal line fit     traced 100.0%  stray 0.03  mean gap  10.9 mm  worst  34.4 mm  (holes masked)
+holes              9
+written to results/u_best_quick/  (replot any time: python examples/plot_result.py results/u_best_quick)

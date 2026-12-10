@@ -411,10 +411,10 @@ def letter_p_nodal(plate):
 # sideways 2.4 x 2.0 m plate, so they are approximate.
 
 
-def liang_t_stroke(n: int = 120) -> list[np.ndarray]:
+def liang_t_stroke(n: int = 120, stem_x: float = 1.1) -> list[np.ndarray]:
     """The T of Case 2: a bar and a stem, two open polylines.  Pass as ``open_curves``."""
     bar = np.column_stack([np.linspace(0.45, 1.95, n), np.full(n, 1.45)])
-    stem = np.column_stack([np.full(n, 1.1), np.linspace(1.45, 0.35, n)])
+    stem = np.column_stack([np.full(n, stem_x), np.linspace(1.45, 0.35, n)])
     return [bar, stem]
 
 
@@ -428,3 +428,49 @@ def liang_u_stroke(n: int = 240) -> list[np.ndarray]:
     left = np.column_stack([np.full_like(arm_y, cx - r), arm_y])
     right = np.column_stack([np.full_like(arm_y, cx + r), arm_y[::-1]])
     return [np.vstack([left, arc, right])]
+
+
+def hi_curves() -> list[np.ndarray]:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "docs" / "hi_curves.json"
+    return [np.asarray(c, dtype=float) for c in json.loads(path.read_text())["curves"]]
+
+
+def hi_loops() -> list[np.ndarray]:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "docs" / "hi_loops.json"
+    return [np.asarray(c, dtype=float) for c in json.loads(path.read_text())["loops"]]
+
+
+def _chaikin(poly: np.ndarray, iterations: int = 2) -> np.ndarray:
+    pts = np.asarray(poly, dtype=float)
+    for _ in range(iterations):
+        nxt = np.roll(pts, -1, axis=0)
+        pts = np.vstack([0.75 * pts + 0.25 * nxt, 0.25 * pts + 0.75 * nxt]).reshape(2, -1, 2).transpose(1, 0, 2).reshape(-1, 2)
+    return np.vstack([pts, pts[:1]])
+
+
+def hi_block_loops(
+    leg: float = 0.35, h_width: float = 1.2, h_height: float = 1.3, bar: float = 0.3,
+    gap: float = 0.25, i_height: float = 0.7, cx: float = 1.2, cy: float = 1.0,
+) -> list[np.ndarray]:
+    width = h_width + gap + leg
+    x0 = cx - 0.5 * width
+    y0 = cy - 0.5 * h_height
+    x1, y1 = x0 + h_width, y0 + h_height
+    ym = 0.5 * (y0 + y1)
+    h = np.array([
+        (x0, y0), (x0 + leg, y0), (x0 + leg, ym - 0.5 * bar), (x1 - leg, ym - 0.5 * bar),
+        (x1 - leg, y0), (x1, y0), (x1, y1), (x1 - leg, y1), (x1 - leg, ym + 0.5 * bar),
+        (x0 + leg, ym + 0.5 * bar), (x0 + leg, y1), (x0, y1),
+    ])
+    sx0 = x1 + gap
+    stem = np.array([(sx0, y0), (sx0 + leg, y0), (sx0 + leg, y0 + i_height), (sx0, y0 + i_height)])
+    theta = np.linspace(0.0, 2.0 * np.pi, 49)
+    r = 0.5 * leg
+    dot = np.column_stack([sx0 + r + r * np.cos(theta), y1 - r + r * np.sin(theta)])
+    return [_chaikin(h), _chaikin(stem), dot]

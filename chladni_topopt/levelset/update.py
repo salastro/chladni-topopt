@@ -37,6 +37,9 @@ class LevelSetUpdate:
     reinit: Reinitializer | None
     frozen: np.ndarray = field(default_factory=lambda: np.zeros(0, int))
     frozen_value: float = 0.0
+    frozen_void: np.ndarray = field(default_factory=lambda: np.zeros(0, int))
+    void_value: float = 0.0
+    mirror: np.ndarray | None = None
     reinit_every: int = 5
     iteration: int = field(default=0, init=False)
 
@@ -57,5 +60,8 @@ class LevelSetUpdate:
 
     def freeze(self, phi: np.ndarray) -> np.ndarray:
         phi = np.array(phi, dtype=float)
+        if self.mirror is not None:
+            phi = 0.5 * (phi + phi[self.mirror])
+        phi[self.frozen_void] = np.minimum(phi[self.frozen_void], self.void_value)
         phi[self.frozen] = np.maximum(phi[self.frozen], self.frozen_value)
         return phi

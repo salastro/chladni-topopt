@@ -275,6 +275,8 @@ class SignedPatternFormulation:
         ndof = n_dof // len(sel.signed_distance)
         sur = np.flatnonzero(sel.surround)
         transverse = sur[0] % ndof
+        if sel.side_conflict is not None:
+            sur = sur[~sel.side_conflict[sur // ndof]]
         side = np.sign(sel.signed_distance[sur // ndof])
         zone = (sel.shape + sel.surround) > 0
         trans = np.zeros(n_dof, dtype=bool)

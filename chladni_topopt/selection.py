@@ -45,6 +45,7 @@ class SelectionVectors:
     signed_distance: np.ndarray
     loops: tuple[np.ndarray, ...]
     open_curves: tuple[np.ndarray, ...] = ()
+    side_conflict: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         if not self.shape.any():
@@ -153,6 +154,77 @@ def signed_distance_to_target(
     return result
 
 
+def _extend_to_box(curve: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    pts = np.asarray(curve, dtype=float)
+    out = [pts]
+    for end, nxt, first in ((pts[0], pts[1], True), (pts[-1], pts[-2], False)):
+        d = end - nxt
+        n = np.linalg.norm(d)
+        if n == 0.0:
+            continue
+        d = d / n
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t_hi = np.where(d > 0, (hi - end) / d, np.where(d < 0, (lo - end) / d, np.inf))
+        t = float(np.min(t_hi)) + 1e-3
+        far = end + t * d
+        out = [far[None, :]] + out if first else out + [far[None, :]]
+    return np.vstack(out)
+
+
+def region_parity_sign(
+    points: np.ndarray,
+    loops: Sequence[np.ndarray],
+    open_curves: Sequence[np.ndarray],
+    lo: np.ndarray,
+    hi: np.ndarray,
+) -> np.ndarray:
+    sign = np.ones(len(points))
+    if len(loops):
+        sign = np.where(_inside_loops(points, loops), -1.0, 1.0)
+    if not len(open_curves):
+        return sign
+    ref = lo + np.array([0.0137, 0.0291])
+    a_list, b_list = [], []
+    for curve in open_curves:
+        ext = _extend_to_box(curve, lo, hi)
+        a_list.append(ext[:-1])
+        b_list.append(ext[1:])
+    a = np.vstack(a_list)
+    b = np.vstack(b_list)
+
+    def orient(p, q, r):
+        return (q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1]) - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0])
+
+    p = points[:, None, :]
+    r = ref[None, None, :]
+    aa, bb = a[None, :, :], b[None, :, :]
+    o1, o2 = orient(p, r, aa), orient(p, r, bb)
+    o3, o4 = orient(aa, bb, p), orient(aa, bb, r)
+    crosses = (o1 * o2 < 0) & (o3 * o4 < 0)
+    parity = (crosses.sum(axis=1) % 2).astype(float)
+    return sign * np.where(parity > 0, -1.0, 1.0)
+
+
+def side_conflict(
+    points: np.ndarray,
+    loops: Sequence[np.ndarray] = (),
+    open_curves: Sequence[np.ndarray] = (),
+    reach: float = 0.0,
+) -> np.ndarray:
+    n = len(points)
+    if reach <= 0.0:
+        return np.zeros(n, dtype=bool)
+    parts = [signed_distance_to_target(points, loops=[loop]) for loop in loops]
+    parts += [signed_distance_to_target(points, open_curves=[c]) for c in open_curves]
+    near_pos = np.zeros(n, dtype=int)
+    near_neg = np.zeros(n, dtype=int)
+    for d in parts:
+        near = np.abs(d) <= reach
+        near_pos += near & (d > 0.0)
+        near_neg += near & (d < 0.0)
+    return (near_pos > 0) & (near_neg > 0)
+
+
 def signed_distance_to_loops(
     points: np.ndarray, loops: Sequence[np.ndarray]
 ) -> np.ndarray:
@@ -169,6 +241,10 @@ def build_selection_vectors(
     surround: float,
     transverse_dof: int = 0,
     open_curves: Sequence[np.ndarray] = (),
+    side_reach: float = 0.0,
+    side_mode: str = "nearest",
+    complete_surround: bool = False,
+    bounds: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> SelectionVectors:
     """Assemble ``L`` and ``L~`` as full-length 0/1 DOF vectors.
 
@@ -188,11 +264,28 @@ def build_selection_vectors(
         unreachable) request.
     """
     coords = mesh.node_coords()
+    if side_reach > 0.0 and side_mode == "parity":
+        raise ValueError("side_reach applies to side_mode='nearest' only; parity sides never conflict")
     signed = signed_distance_to_target(coords, loops, open_curves)
+    if side_mode == "parity":
+        sides = region_parity_sign(coords, loops, open_curves, coords.min(axis=0), coords.max(axis=0))
+        signed = np.abs(signed) * sides
+    elif side_mode != "nearest":
+        raise ValueError(f"side_mode must be 'nearest' or 'parity', got {side_mode!r}")
     dist = np.abs(signed)
 
     in_shape = dist <= band
-    in_surround = (dist > band + gap) & (dist <= band + gap + surround)
+    surround_dist = dist
+    if complete_surround and len(open_curves):
+        if bounds is None:
+            lo, hi = coords.min(axis=0), coords.max(axis=0)
+        else:
+            lo, hi = (np.asarray(b, dtype=float) for b in bounds)
+        for curve in open_curves:
+            ext = _extend_to_box(curve, lo, hi)
+            d_ext, _ = _nearest_on_segments(coords, *_segments(ext, closed=False))
+            surround_dist = np.minimum(surround_dist, d_ext)
+    in_surround = (surround_dist > band + gap) & (surround_dist <= band + gap + surround)
 
     node_dofs = mesh.node_dofs(transverse_dof)
     free_mask = np.zeros(mesh.n_dof, dtype=bool)
@@ -204,12 +297,17 @@ def build_selection_vectors(
     shape_vec[node_dofs[in_shape & usable]] = 1.0
     surround_vec[node_dofs[in_surround & usable]] = 1.0
 
+    conflict = side_conflict(coords, loops, open_curves, side_reach) if side_reach > 0.0 else None
+    if conflict is not None and not (in_surround & usable & ~conflict).any():
+        raise ValueError(f"side_reach={side_reach:g} m flags every surround node; lower it")
+
     return SelectionVectors(
         shape=shape_vec,
         surround=surround_vec,
         signed_distance=signed,
         loops=tuple(np.asarray(loop, dtype=float) for loop in loops),
         open_curves=tuple(np.asarray(c, dtype=float) for c in open_curves),
+        side_conflict=conflict,
     )
 
 

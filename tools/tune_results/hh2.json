@@ -1,0 +1,128 @@
+[
+ {
+  "ok": true,
+  "traced": 13.4,
+  "stray": 0.59,
+  "gap_mm": 128.5,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 5,
+   "ls.step_min": 0.001
+  },
+  "seconds": 382
+ },
+ {
+  "ok": true,
+  "traced": 21.2,
+  "stray": 0.53,
+  "gap_mm": 145.0,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 7,
+   "ls.step_min": 0.001
+  },
+  "seconds": 391
+ },
+ {
+  "ok": true,
+  "traced": 26.0,
+  "stray": 0.43,
+  "gap_mm": 137.5,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 6,
+   "ls.step_min": 0.001
+  },
+  "seconds": 392
+ },
+ {
+  "ok": true,
+  "traced": 16.0,
+  "stray": 0.58,
+  "gap_mm": 135.5,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 8,
+   "ls.step_min": 0.001
+  },
+  "seconds": 405
+ },
+ {
+  "ok": true,
+  "traced": 15.7,
+  "stray": 0.58,
+  "gap_mm": 125.5,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 9,
+   "ls.step_min": 0.001
+  },
+  "seconds": 399
+ },
+ {
+  "ok": true,
+  "traced": 19.5,
+  "stray": 0.61,
+  "gap_mm": 140.5,
+  "converged": false,
+  "iterations": 600,
+  "params": {
+   "ls.perimeter_weight": 0.2,
+   "ls.hole_radius": 0.35,
+   "ls.step": 0.008,
+   "ls.smooth_length": 0.057,
+   "ls.width": 0.08,
+   "loss.kappa": 0.05,
+   "loss.eta_min": 0.5,
+   "ls.holes": "5x4",
+   "mode": 10,
+   "ls.step_min": 0.001
+  },
+  "seconds": 395
+ }
+]

@@ -126,7 +126,7 @@ def build_spline_problem(
         analysis=analysis,
         optimizer=opt.build(n=spline_map.n, m=len(config.formulation.constraint_names)),
         continuation=NoContinuation(),
-        convergence=WindowedConvergence(window=opt.window, tol=opt.tol),
+        convergence=WindowedConvergence(window=opt.window, tol=opt.tol, patience=opt.window),
         max_iterations=opt.max_iterations,
         verbose=verbose,
     )
