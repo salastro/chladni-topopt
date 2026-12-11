@@ -1,10 +1,13 @@
 # Chladni-pattern topology optimization
 
-> **About the added work.** Fixes and tuned settings are added for the level-set method (a stopping-rule fix,
-> parity side signs and mirror symmetry for the T, resumable runs, `--tuned` presets for D, U and the symmetric T).
-> What did and did not work is also recorded (the cursive and block "Hi" do not). See
-> [`docs/WHAT_WAS_DONE.md`](docs/WHAT_WAS_DONE.md) and [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
-> The sections below are the original README; a few of its statements are marked superseded.
+> **Current state.** The level-set method now uses its own pattern loss
+> ([Loss](#loss)) and makes all four letters of the paper, D, T, U and S, at
+> 96-100% traced at full resolution ([Results](#results-for-the-paper)). The T
+> needs parity side signs. Rahma's additions (stopping rule, parity signs,
+> mirror symmetry, resumable runs, `--tuned` presets) and what did and did not
+> work are recorded in [`docs/WHAT_WAS_DONE.md`](docs/WHAT_WAS_DONE.md) and
+> [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md). Older sections that describe
+> superseded results say so.
 
 
 [![tests](https://github.com/salastro/chladni-topopt/actions/workflows/tests.yml/badge.svg)](https://github.com/salastro/chladni-topopt/actions/workflows/tests.yml)
@@ -29,6 +32,8 @@ python examples/open_curve.py --shape u    # an open U hanging from the top edge
 python examples/open_curve.py --shape s    # an open S running edge to edge
 python examples/sweep_modes.py --shape s   # try every carrier mode, ranked
 python examples/levelset_letters.py --shape d --quick   # level-set method (Wang 2003)
+python examples/levelset_letters.py --shape u_paper --mode 10 --live-edge --domain-margin 0 --tol 1e-4 --iterations 800
+                                            # the paper's level-set U (full mesh)
 python -m pytest tests/                     # verification suite
 ```
 
@@ -65,7 +70,7 @@ A run writes `results/case1/`:
 
 | file | what it is |
 |---|---|
-| `design.png` | material layout, target vs. actual pattern, mode shape + nodal lines |
+| `design.png` | material layout, the band `L` and surround `L̃` of the target, mode shape + nodal lines |
 | `history.png` | objective and constraint indicators, volume fraction, frequency evolution |
 | `selection.png` | the controlled areas, i.e. Fig. 2(b) |
 | `design.npz` | design fields, the final mode, and the target curves |
@@ -572,9 +577,71 @@ zero contour (Eq. 43).
 A level set can't open a hole where there isn't one, so every run starts from
 a perforated plate (`levelset/initial.py`, Wang §8).
 
-### Results: D, T, U
+### Loss
 
-The targets come from Xue et al. The D is Case 1's outline on the upright
+The level-set runs use their own loss (`--loss signed`, the default,
+`SignedPatternFormulation` in `formulations.py`). With `L` the band, `L̃` the
+surround, `s_i = ±1` a sign for each surround node and `p` the boundary length:
+
+```
+min  𝓛 = r/r₀ + β p/p₀,         r = Avg(L, φ) / Avg(L̃, φ)
+s.t. 1 − c ≤ δ,                 c = (Σ_{L̃} sᵢφᵢ)² / (Σ_{L̃} |φᵢ|)²
+     η/η₀ ≥ η_min,              η = Σ_{L∪L̃} φᵢ² / Σ φᵢ²
+```
+
+The subscript 0 marks the initial design. Defaults: `δ = 0.05` (`kappa` in the
+code), `η_min = 0.5`, `β = 0.2`. `r`, `c` and `η` don't change if the mode is
+scaled or its sign flipped.
+
+- **`r`** compares the band with the surround of the same mode, so quieting
+  both together gains nothing. Eq. (15) compares with the initial design
+  instead, and on a plate with holes it can be met by quieting the whole
+  neighbourhood of the target; with it (`--loss paper`, no volume cap) the
+  full-mesh D traced 13%.
+- **`c`** is 1 exactly when every surround node has the sign `sᵢ` (Hölder), so
+  the mode must change sign across the target. Without it the quick U traced
+  90% instead of 100%; the D didn't need it.
+- **`η`** stops a mode meeting `r` and `c` with almost no amplitude near the
+  target.
+
+**Side signs.** `--side-mode nearest` (default) takes `sᵢ` from the side of
+the nearest part of the target. `--side-mode parity` continues each open end
+of the target to the plate edge and two-colours the regions it cuts the plate
+into. For closed curves and simple open strokes the two agree; for the T only
+parity accepts a crossing, the only form a T can take as a nodal pattern.
+
+Settings: `--set loss.kappa=…`, `--set loss.eta_min=…` (0 turns `η` off,
+`kappa=2` turns `c` off), `--perimeter-weight`. `--loss paper` runs Eq. (15)
+on the level set, with `--eps`, `--tau` and `--vstar`.
+
+### Results for the paper
+
+Full mesh, one run per letter, the paper's targets (`u_paper` and `s_norm` are
+the U and S used there):
+
+| Letter | Mode | Traced | Mean gap | Iterations | Command (all with `examples/levelset_letters.py`) |
+|---|---|---|---|---|---|
+| D | 5 | 96% | 11 mm | 800 (limit) | `--shape d --live-edge --domain-margin 0 --tol 1e-4 --iterations 800` |
+| T | 7 | 100% | 15 mm | 600 (limit) | `--shape t --mode 7 --side-mode parity --set ls.perimeter_weight=0 --set ls.hole_radius=0.45 --set ls.smooth_length=0.04 --set ls.step_min=0.001` |
+| U | 10 | 100% | 12 mm | 274 | `--shape u_paper --mode 10 --live-edge --domain-margin 0 --tol 1e-4 --iterations 800` |
+| S | 9 | 100% | 11 mm | 305 | `--shape s_norm --mode 9 --live-edge --domain-margin 0 --tol 1e-4 --iterations 800` |
+
+- **The T used other settings.** Its run keeps the default 0.3 m void margin
+  (the outline can grow), no perimeter penalty, larger starting holes, less
+  smoothing and a smaller final step. On mode 9, with parity signs and the
+  void margin but otherwise default settings except the smaller final step, it
+  traced 100% with a 7.8 mm gap and converged. With nearest-side signs and the
+  other letters' settings it traced 38%; on the quick mesh, parity signs alone
+  took it to 87%.
+- **The D, U and S runs predate the stopping-rule fix,** which is now on by
+  default, so a rerun may stop at a different iteration.
+- **The density baselines** use Eq. (15) with MMA, aluminium/epoxy and a 0.55
+  volume cap: D 99%, T 98%, U 99%, S 100% traced. With this loss instead of
+  Eq. (15) the density method also improved on the quick U (99% against 94%).
+
+### Earlier results with Eq. (15)
+
+*(Superseded by the two sections above.)* The targets come from Xue et al. The D is Case 1's outline on the upright
 plate. The T and U are Case 2's strokes on the sideways plate, which I read
 off their Fig. 8(a) (`examples/shapes.liang_t_stroke` and `liang_u_stroke`).
 
@@ -743,6 +810,12 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
 - `test_driver.py` covers the convergence window, the feasibility gate, the
   rule that a run may only stop at `β = β_max`, and a short end-to-end
   optimization.
+- `test_signed_pattern.py` checks the loss of [Loss](#loss): its gradients
+  against finite differences (density and level-set chains), scale and sign
+  invariance, `c = 1` for a line exactly on the target, and that a mode
+  escaping the zone breaks the `η` constraint. `test_parity_sign.py`, `test_side_conflict.py`,
+  `test_complete_surround.py`, `test_extension_slots.py`, `test_symmetric.py`,
+  `test_convergence_patience.py` and `test_resume.py` cover Rahma's options.
 - `test_levelset.py` covers the level-set pieces. It checks the Heaviside and
   its derivative, the transpose of the nodal-to-element map, the
   reinitialiser, and the upwind step moving a circle at the right speed. It
