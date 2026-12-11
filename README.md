@@ -391,8 +391,53 @@ and doesn't claim.
 
 ## Performance
 
-**A GPU (or JAX) wouldn't make this faster.** Profiling one iteration on the
-paper mesh (35 211 free DOFs) shows where the time goes:
+**Where things stand (December 2026).** On the paper mesh the level-set D
+takes 0.4-0.8 s per iteration (it was 1.56 s), and the 800-iteration run takes
+7-11 minutes instead of about 21. The end design is the same: 95.8-96.2 %
+traced, 10.4-10.8 mm gap, 5 holes, 648-650 Hz, against the paper run's
+95.8 %, 10.7 mm, 5 holes, 649 Hz. The spread in time comes from the laptop's
+load and clock, not the code. What changed:
+
+| Change | Where | Effect |
+|---|---|---|
+| PARDISO's symbolic analysis done once per sparsity pattern; only the numeric phase repeats | `linalg.py` | factorization 135 → 22 ms, twice per iteration |
+| The thread limit now reaches an OpenBLAS that hides its name (Nix's `libblas.so.3`), with MKL's own thread count pinned first | `linalg.py` | ARPACK's own work 7× cheaper |
+| ARPACK `tol` 0 → 1e-10 | `eigen.py` | about half the solves, same residuals (~1e-11) |
+| Assembly as one sparse product on a precomputed pattern | `assembly.py` | 70 → ~10 ms for K and M |
+| Bordered adjoint matrix on that fixed pattern | `sensitivity.py` | its analysis is reused too |
+| `--gpu`: ARPACK's products with M on a CUDA GPU (PyTorch), solves stay on the CPU | `gpu.py` | 450 → 391 ms per iteration on the paper mesh (about 1.15×) |
+
+**For quick exploration**, cheaper settings give nearly the same designs:
+
+```
+python examples/levelset_letters.py --shape d --quick --tol 1e-3 \
+    --set ls.step=0.024 --set ls.step_decay=0.98 [--live-edge --domain-margin 0]
+```
+
+On the D this converges in 110 iterations and about 12 s (about 100× the
+paper run), with 95-96 % traced and a 13.6 mm gap. The carrier frequency moves
+to 683-693 Hz. On the U it is about 20-30×. It keeps 100 % traced, but the
+gap grows from 12 to 21 mm and it ends with 9 holes instead of 19. Use it for
+sweeps, and the paper mesh for final runs. Runs are in
+`results/speedup_check/`.
+
+**1000× is out of reach.** `docs/SPEED.md` gives the measurements and lower
+bounds. At the paper's 800 iterations, 1000× leaves 1.56 ms per iteration.
+Just writing and reading K and M once takes 3 ms on this machine, and an
+unpreconditioned Krylov method would need about 20,000 products, because the
+target mode's relative gap is 1.8e-8. Multigrid (pyamg, smoothed aggregation
+with LOBPCG) measured 8× slower than the current solver, and randomized
+methods, Combined Approximations and Krylov recycling don't beat it either.
+On the quick mesh about half of each iteration is PARDISO solves, which are
+already compiled MKL code, so a C++ rewrite would give at most 2× and
+realistically about 1.5×.
+
+**GPUs: only for the products with M.** Sparse triangular solves are 2-6×
+slower on the GTX 1650 Ti than PARDISO on the CPU (their dependencies are
+sequential), but products with M are 4-6× faster even counting the copy each
+way. Hence `--gpu`. The rest of this section is the earlier analysis of a full
+GPU or JAX port. Profiling one iteration on the paper mesh (35 211 free DOFs)
+shows where the time goes:
 
 | stage | share |
 |---|---|
@@ -412,8 +457,9 @@ adjoint. A GPU starts to pay off at millions of DOFs with matrix-free
 multigrid, on a datacenter card with full-rate FP64, which is a different
 problem.
 
-**The CPU is where the speedups are.** `examples/benchmark_solvers.py` times
-real AdamW iterations stage by stage. Paper mesh, idle i7-10750H (6 cores, 12
+**The CPU is where the speedups are.** Earlier measurements, before the
+changes above: `examples/benchmark_solvers.py` times real AdamW iterations
+stage by stage. Paper mesh, idle i7-10750H (6 cores, 12
 threads), seconds per iteration:
 
 | configuration | eigen | adjoint | per iteration | speedup |
@@ -805,8 +851,16 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
   (symmetric positive definite) and on the bordered adjoint matrix (symmetric
   indefinite, zero corner), for one and several right-hand sides. 8
   warm-started modes match 12 cold ones to 1e-8, and the OpenBLAS thread limit
-  applies inside its scope and is undone after. The finite-difference adjoint
-  checks in `test_sensitivity.py` also run once per installed backend.
+  applies inside its scope and is undone after. A PARDISO refactorization that
+  reuses the symbolic analysis gives the new matrix's solution, and a
+  factorization it replaced refuses to solve. The cached upper triangle and
+  the fixed-pattern bordered matrix match the direct constructions exactly.
+  The finite-difference adjoint checks in `test_sensitivity.py` also run once
+  per installed backend.
+- `test_element.py` also checks that the precomputed-pattern assembly equals
+  a plain sum of the element triplets.
+- `test_gpu.py` (skipped without a CUDA GPU) checks that the GPU product with
+  M and the eigensolve that uses it match the CPU.
 - `test_modularity.py` asserts the protocol claim. Every component satisfies
   its protocol, a filter and an optimizer defined outside the package drop
   straight in, and the chain rule stays correct through a swapped filter
