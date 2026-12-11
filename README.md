@@ -51,18 +51,22 @@ package (`OptimizerConfig(method="mma")`), but it does worse on this problem.
 
 ## Results at a glance
 
-Each figure shows the design, the target (dashed) against the actual nodal
-line, and the mode shape. Every run writes more figures under `results/`. That
-folder isn't tracked, so rerun the examples to regenerate it.
+The paper's designs, full mesh. Each row is one letter: the target's band `L`
+and surround `L̃`, then the layout and mode shape for material distribution
+(MD, the method of Xue et al., aluminium and epoxy) and for boundary design
+(BD, the level-set method, holes in aluminium). Clamps are outlined at the
+corners; in the BD panels grey is a hole. The commands for the BD runs are in
+[Results for the paper](#results-for-the-paper).
 
-| Density method (the paper's) | Level-set method (Wang 2003) |
-|---|---|
-| ![D, mode 5](docs/figures/density_D_mode5.png) | ![D, mode 5](docs/figures/levelset_D_mode5.png) |
-| Letter D on mode 5, aluminium/epoxy | Letter D on mode 5, holes in aluminium |
-| ![U, open, mode 6](docs/figures/density_U_open_mode6.png) | ![T, mode 9](docs/figures/levelset_T_mode9.png) |
-| Open U hanging from the top edge, mode 6 | The paper's T stroke on mode 9 |
-| ![S, open, mode 13](docs/figures/density_S_open_mode13.png) | ![U, mode 7](docs/figures/levelset_U_mode7.png) |
-| Open S edge to edge, mode 13 | The paper's U on mode 7, which fails at full resolution |
+![D, T, U and S by both methods](docs/figures/paper_letters.png)
+
+| | D | T | U | S |
+|---|---|---|---|---|
+| MD traced / mean gap | 99% / 14 mm | 98% / 11 mm | 99% / 15 mm | 100% / 7 mm |
+| BD traced / mean gap | 96% / 11 mm | 100% / 15 mm | 100% / 12 mm | 100% / 11 mm |
+
+Every run writes more figures under `results/`. That folder isn't tracked, so
+rerun the examples to regenerate it.
 
 ## Seeing the result
 
