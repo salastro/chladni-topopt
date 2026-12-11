@@ -128,14 +128,21 @@ def extension_slots(
     return np.flatnonzero(hit)
 
 
-def mirror_nodes(mesh: StructuredQuadMesh) -> np.ndarray:
+def mirror_nodes(mesh: StructuredQuadMesh, axis: str = "x") -> np.ndarray:
+    """Index of each node's mirror image.
+
+    ``axis="x"`` reflects ``x`` about the vertical centre line, ``axis="y"``
+    reflects ``y`` about the horizontal one.
+    """
     from scipy.spatial import cKDTree
 
+    col = {"x": 0, "y": 1}[axis]
     xy = mesh.node_coords()
-    x_mid = 0.5 * (xy[:, 0].min() + xy[:, 0].max())
+    mid = 0.5 * (xy[:, col].min() + xy[:, col].max())
     image = xy.copy()
-    image[:, 0] = 2.0 * x_mid - xy[:, 0]
+    image[:, col] = 2.0 * mid - xy[:, col]
     dist, mirror = cKDTree(xy).query(image)
     if dist.max() > 1e-9 * max(1.0, float(xy.max())):
-        raise ValueError("mesh is not symmetric about its vertical centre line")
+        line = "vertical" if axis == "x" else "horizontal"
+        raise ValueError(f"mesh is not symmetric about its {line} centre line")
     return mirror

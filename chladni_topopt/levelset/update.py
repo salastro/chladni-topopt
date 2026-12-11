@@ -61,7 +61,10 @@ class LevelSetUpdate:
     def freeze(self, phi: np.ndarray) -> np.ndarray:
         phi = np.array(phi, dtype=float)
         if self.mirror is not None:
-            phi = 0.5 * (phi + phi[self.mirror])
+            # One map per mirror; averaging over each in turn gives the
+            # average over the whole group, since the mirrors commute.
+            for image in np.atleast_2d(self.mirror):
+                phi = 0.5 * (phi + phi[image])
         phi[self.frozen_void] = np.minimum(phi[self.frozen_void], self.void_value)
         phi[self.frozen] = np.maximum(phi[self.frozen], self.frozen_value)
         return phi

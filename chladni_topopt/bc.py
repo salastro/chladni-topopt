@@ -82,6 +82,23 @@ class SimplySupportedEdges:
 
 
 @dataclass(frozen=True)
+class FreeEdges:
+    """No supports at all: a free-free plate.
+
+    The plate then has three rigid-body modes (one translation, two tilts)
+    with zero eigenvalue and ``K`` is singular, so the eigensolver needs a
+    negative shift (``ShiftInvertEigen(sigma < 0)``).  Used for a stator held
+    at nodal points: the mount should not change the modes, so it is
+    modelled by asking the free modes to be still there, not by pinning them
+    (a pin forces ``w = 0`` and hides the reaction force that carries energy
+    into the mount).
+    """
+
+    def fixed_dofs(self, mesh: StructuredQuadMesh) -> np.ndarray:
+        return np.zeros(0, dtype=np.int64)
+
+
+@dataclass(frozen=True)
 class DofSet:
     """Bookkeeping for the free/fixed split.
 

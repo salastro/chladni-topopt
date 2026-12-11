@@ -86,6 +86,17 @@ class LevelSetConfig:
     live_edge: bool = False
     edge_margin: float = 0.02
     symmetric: bool = False
+    #: Also mirror ``Phi`` about the horizontal centre line (with
+    #: ``symmetric``, the design is then symmetric about both axes).
+    symmetric_y: bool = False
+    #: Rectangles ``(x0, y0, x1, y1)`` in metres kept solid, like the clamps:
+    #: for parts that must stay on the plate whatever the target (a driving
+    #: tip, piezo patches, support pads).
+    solid_regions: tuple[tuple[float, float, float, float], ...] = ()
+    #: Eigensolver shift.  0 factorises ``K`` itself, which needs supports;
+    #: a free plate (``FreeEdges``) has rigid-body modes and needs a shift
+    #: below zero.
+    eigen_shift: float = 0.0
     slot_extensions: bool = False
     slot_start: float = 0.0
     slot_half_width: float = 0.04
@@ -103,6 +114,18 @@ class LevelSetConfig:
     lr: float = 0.02
     lr_min: float = 0.002
     bound: float = 0.24
+
+
+def _mirrors(mesh, levelset: LevelSetConfig) -> np.ndarray | None:
+    """Node maps of the mirror symmetries imposed on ``Phi``, one row each."""
+    maps = []
+    if levelset.symmetric:
+        maps.append(mirror_nodes(mesh, axis="x"))
+    if levelset.symmetric_y:
+        maps.append(mirror_nodes(mesh, axis="y"))
+    if not maps:
+        return None
+    return maps[0] if len(maps) == 1 else np.vstack(maps)
 
 
 def build_levelset_problem(
@@ -137,7 +160,9 @@ def build_levelset_problem(
         ),
         filter=NodalToElement(mesh),
         projection=WangHeaviside(width=width),
-        eigen_solver=ShiftInvertEigen(n_modes=parts.n_modes, factorizer=parts.factorizer),
+        eigen_solver=ShiftInvertEigen(
+            n_modes=parts.n_modes, sigma=levelset.eigen_shift, factorizer=parts.factorizer
+        ),
         factorizer=parts.factorizer,
         formulation=formulation,
         selections=parts.selections,
@@ -184,6 +209,13 @@ def build_levelset_problem(
         for target, selection in zip(config.targets, parts.selections):
             half_width = (target.band_elements + target.gap_elements) * unit + width
             frozen.append(target_corridor(mesh, selection, half_width))
+    xy = mesh.node_coords()
+    for x0, y0, x1, y1 in levelset.solid_regions:
+        inside = (
+            (xy[:, 0] >= x0 - width) & (xy[:, 0] <= x1 + width)
+            & (xy[:, 1] >= y0 - width) & (xy[:, 1] <= y1 + width)
+        )
+        frozen.append(np.flatnonzero(inside))
     frozen = np.unique(np.concatenate(frozen))
     void = np.zeros(0, dtype=int)
     if levelset.slot_extensions:
@@ -199,7 +231,7 @@ def build_levelset_problem(
         frozen_value=width,
         frozen_void=void,
         void_value=-width,
-        mirror=mirror_nodes(mesh) if levelset.symmetric else None,
+        mirror=_mirrors(mesh, levelset),
         reinit_every=levelset.reinit_every,
     )
     if levelset.domain is not None:
