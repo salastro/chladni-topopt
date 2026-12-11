@@ -132,7 +132,7 @@ def plot(problem, layout, state, title, path):
     axes[1].contourf(xs, ys, w, 21, cmap="RdBu_r", vmin=-lim, vmax=lim, alpha=0.65)
     for line in nodal_lines(mesh, mode.phi_full, problem.dofs, solid=state.design.xbar):
         axes[1].plot(line[:, 0], line[:, 1], "k-", lw=1.4)
-    axes[1].set_title(f"drum mode: {mode.frequency:.1f} Hz (mode {mode.index + 1})")
+    axes[1].set_title(f"target mode: {mode.frequency:.1f} Hz (mode {mode.index + 1})")
     for ax in axes:
         ax.plot(*layout.anchor_points.T, "s", color="tab:green", ms=9, clip_on=False, label="anchors")
         ax.set_aspect("equal")
