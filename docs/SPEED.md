@@ -104,7 +104,33 @@ estimate, not a proof.
 So at the procedure's iteration count, 1000x is impossible. Routes (a) to (c)
 are bounded below by hardware limits at 2x, 25x and 92x the budget. The only
 route left, (d), would need a preconditioned matrix-free eigensolver running
-at 8 times beyond its own optimistic estimate.
+8 times faster than its own optimistic estimate.
+
+### What is proven and what is not
+
+Proven, from hardware limits alone, for any implementation:
+
+* Every method that assembles K and M, whatever solver follows (a).
+* Shift-invert/Krylov with a direct factor, given this factor (b). Other
+  fill-reducing orderings cannot change the order of the result: for 2-D
+  grid matrices nested dissection is asymptotically optimal (Hoffman, Martin
+  and Rose 1973). The constant was not re-derived for other orderings.
+* Every unpreconditioned Krylov method, assembled or matrix-free (c).
+
+Not proven:
+
+* Matrix-free preconditioned methods (d). Their cost depends on how good the
+  preconditioner is, and no general lower bound exists for that. This was
+  not measured either: it needs a multigrid package (`pyamg`), and
+  installing one into the venv was not done.
+* All algorithms at once. A bound for every algorithm would need a lower
+  bound on the arithmetic cost of a sparse eigenproblem above the trivial
+  one (reading the input, ~10^4 values here). No such bound is known for
+  any explicit problem of this kind, so such a proof cannot be given today.
+  This is a limit of current theory, not something more work here could fix.
+
+So the claim is: 1000x is impossible for every method class above except
+(d). For (d) the best available estimate is 8 times over the budget.
 
 ## 4. What it would take with a different procedure
 
