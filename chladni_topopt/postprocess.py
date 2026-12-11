@@ -211,6 +211,20 @@ def plot_mode(
     return im
 
 
+def _default_selection(mesh, loops, curves) -> SelectionVectors:
+    """``L`` and ``L~`` with the default widths, for plots made without a run."""
+    from .bc import CornerClamps, DofSet
+    from .selection import build_selection_vectors
+
+    unit = mesh.dx
+    band, gap, surround = (1, 2, 8) if unit < 0.03 else (1, 1, 4)
+    return build_selection_vectors(
+        mesh, DofSet.from_mesh(mesh, CornerClamps()), list(loops),
+        band=band * unit, gap=gap * unit, surround=surround * unit,
+        open_curves=list(curves),
+    )
+
+
 def plot_selection(
     mesh: StructuredQuadMesh,
     selection: SelectionVectors,
@@ -232,7 +246,7 @@ def plot_selection(
         img, origin="lower", extent=_extent(mesh), cmap=cmap, vmin=0, vmax=2,
         interpolation="nearest",
     )
-    ax.set_title("Controlled areas", fontsize=10)
+    ax.set_title(r"Target areas $L$ and $\tilde{L}$", fontsize=10)
     ax.set_aspect("equal")
     ax.set_xticks([])
     ax.set_yticks([])
@@ -367,28 +381,25 @@ def figure_design(
     target_curves: Sequence[np.ndarray] = (),
     material_labels: tuple[str, str] = ("aluminium", "epoxy"),
     mask_voids: bool = False,
+    selection: SelectionVectors | None = None,
 ):
-    """The paper's Fig. 4: material layout, target comparison, resulting CP.
+    """The paper's Fig. 4: material layout, target areas, resulting CP.
 
     ``target_loops`` are closed target curves and ``target_curves`` open ones;
-    either may be empty.  For a solid/void design pass ``mask_voids=True`` so
-    the holes are drawn as holes on the modal plots.
+    either may be empty.  The middle panel shows the band ``L`` and the
+    surround ``L~``; pass the run's ``selection``, or it is rebuilt from the
+    targets with the default widths (1, 2 and 8 elements, at least 1, 1 and 4
+    elements' worth of 0.02 m on a coarse mesh).  For a solid/void design pass
+    ``mask_voids=True`` so the holes are drawn as holes on the modal plots.
     """
     fig, axes = plt.subplots(1, 3, figsize=(11, 4.6))
     fig.patch.set_facecolor(theme.surface)
     solid = xbar if mask_voids else None
 
     plot_material(mesh, xbar, ax=axes[0], theme=theme, labels=material_labels)
-    plot_mode(
-        mesh,
-        phi_full,
-        ax=axes[1],
-        theme=theme,
-        target_loops=target_loops,
-        target_curves=target_curves,
-        title="Target (dashed) vs. actual CP",
-        solid=solid,
-    )
+    if selection is None:
+        selection = _default_selection(mesh, target_loops, target_curves)
+    plot_selection(mesh, selection, ax=axes[1], theme=theme)
     im = plot_mode(
         mesh,
         phi_full,

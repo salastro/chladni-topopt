@@ -375,6 +375,7 @@ def main() -> None:
         loops,
         mode.frequency,
         target_curves=curves,
+        selection=mode.selection,
         **DESIGN_STYLES["levelset"],
     )
     fig.savefig(outdir / "design.png", facecolor=fig.get_facecolor(), **save)
