@@ -80,7 +80,10 @@ class ShiftInvertEigen:
 
     n_modes: int = 8
     sigma: float = 0.0
-    tol: float = 0.0
+    #: ARPACK's relative accuracy on the Ritz values (0: machine precision).
+    #: 1e-10 needs about half the solves of 0 when warm-started and returns
+    #: the same residuals (~1e-11) on the paper mesh.
+    tol: float = 1e-10
     factorizer: Factorizer = field(default_factory=default_factorizer)
     warm_start: bool = True
     _previous: np.ndarray | None = field(default=None, init=False, repr=False)

@@ -62,14 +62,30 @@ class Assembler:
         self._ke_flat = np.tile(self.ke0.ravel(), n_elem)[keep]
         self._me_flat = np.tile(self.me0.ravel(), n_elem)[keep]
 
+        # The CSC pattern is the same for every design, so the triplet ->
+        # stored-entry map is built once and an assembly is one sparse
+        # product: ``data = S @ scale``, with ``S[slot, e]`` the sum of the
+        # unit-matrix entries element ``e`` adds to that slot.  K and M then
+        # share one pattern exactly, which the adjoint relies on.
+        n = self.n_free
+        key = self._cols.astype(np.int64) * n + self._rows
+        slots, slot_of_entry = np.unique(key, return_inverse=True)
+        self._indices = (slots % n).astype(np.int32)
+        self._indptr = np.searchsorted(slots // n, np.arange(n + 1)).astype(np.int32)
+        shape = (len(slots), n_elem)
+        self._k_map = sp.csr_matrix((self._ke_flat, (slot_of_entry, self._elem_of_entry)), shape=shape)
+        self._m_map = sp.csr_matrix((self._me_flat, (slot_of_entry, self._elem_of_entry)), shape=shape)
+
     @property
     def n_free(self) -> int:
         return self.dofs.n_free
 
     def _assemble(self, scale: np.ndarray, flat: np.ndarray) -> sp.csc_matrix:
-        data = scale[self._elem_of_entry] * flat
+        mapping = self._k_map if flat is self._ke_flat else self._m_map
+        data = mapping @ np.asarray(scale, dtype=float)
         n = self.n_free
-        mat = sp.coo_matrix((data, (self._rows, self._cols)), shape=(n, n)).tocsc()
+        mat = sp.csc_matrix((data, self._indices, self._indptr), shape=(n, n))
+        mat.has_sorted_indices = True
         return mat
 
     def stiffness(self, youngs: np.ndarray) -> sp.csc_matrix:

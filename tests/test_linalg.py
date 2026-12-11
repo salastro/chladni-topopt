@@ -152,3 +152,51 @@ def test_openblas_is_limited_inside_the_scope_and_restored_after():
     with openblas_single_threaded():
         assert all(n == 1 for n in openblas_threads())
     assert openblas_threads() == before
+
+
+def test_refactorization_reuses_the_pattern_and_retires_old_factors(matrices):
+    """Same pattern, new values: the reused analysis must give the new solution,
+    and a factorization made before the refactor must refuse to solve."""
+    pytest.importorskip("pypardiso")
+    from chladni_topopt.linalg import PardisoFactorizer
+
+    k, m, _ = matrices
+    fz = PardisoFactorizer()
+    b = np.random.default_rng(3).standard_normal(k.shape[0])
+    first = fz.factorize(k, definite=True)
+    x1 = first.solve(b)
+    shifted = (k + 0.5 * m).tocsc()
+    second = fz.factorize(shifted, definite=True)
+    x2 = second.solve(b)
+    ref = SuperLUFactorizer().factorize(shifted, definite=True).solve(b)
+    assert np.linalg.norm(x2 - ref) / np.linalg.norm(ref) < 1e-10
+    assert np.linalg.norm(x1 - x2) > 0  # the values really changed
+    with pytest.raises(RuntimeError, match="replaced"):
+        first.solve(b)
+
+
+def test_cached_upper_triangle_matches_the_direct_one(matrices):
+    from chladni_topopt.linalg import upper_triangle
+
+    k, m, bordered = matrices
+    for a in (k, bordered, (k - 3.0 * m).tocsc()):
+        for _ in range(2):  # second call takes the cached path
+            got, ref = upper_triangle(a), _upper_with_full_diagonal(a)
+            assert np.array_equal(got.indptr, ref.indptr)
+            assert np.array_equal(got.indices, ref.indices)
+            assert np.array_equal(got.data, ref.data)
+
+
+def test_bordered_matrix_matches_bmat(matrices):
+    from chladni_topopt.sensitivity import _bordered_csc
+
+    k, m, bordered = matrices
+    lam = 0.37 * float(abs(k).max() / abs(m).max())
+    phi = np.random.default_rng(4).standard_normal(k.shape[0])
+    border = m @ phi
+    a = sp.csc_matrix(k - lam * m)
+    ref = sp.bmat([[a, sp.csc_matrix(border.reshape(-1, 1))],
+                   [sp.csc_matrix(border.reshape(1, -1)), None]], format="csc")
+    got = _bordered_csc(k.data - lam * m.data, k.indices, k.indptr, border)
+    assert abs(got - ref).max() == 0.0
+    assert got.nnz == a.nnz + 2 * k.shape[0] + 1  # dense border and stored corner

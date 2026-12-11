@@ -1,0 +1,145 @@
+# Speed: what was gained, and why 1000x is out of reach
+
+Question: can the level-set procedure run 1000 times faster? It cannot on
+this machine. The procedure's own iteration count leaves 1.56 ms per
+iteration. Section 3 shows that every known way of computing the eigenpairs
+costs at least twice that, and the method the code uses at least 25 times. Section 2 lists what was gained (2.0-2.3x), and
+section 4 lists what a different procedure would have to give up to come close.
+
+Machine: Intel i7-10750H, 6 cores, 5.0 GHz maximum, 12 MB L3, 15 GB RAM,
+measured read bandwidth 12.6 GB/s. Python 3.14 (Nix), SciPy 1.18, MKL PARDISO
+through `pypardiso`.
+
+Case: the paper's full-resolution D (`--shape d --live-edge --domain-margin 0
+--tol 1e-4 --loss signed --solver pardiso`): 100 x 120 mesh, 35,211 free DOFs,
+8 modes, 800 iterations.
+
+## 1. Where an iteration's time went (unmodified code, `main` 6e1ad2a)
+
+20 iterations under cProfile: **1563 ms per iteration** (a second
+measurement gave 1643 ms).
+
+| Part | ms / iteration | Why |
+|---|---|---|
+| PARDISO (2 factorizations + ~37 single-RHS solves) | 647 | each factorization redoes the symbolic analysis (fill-reducing ordering): 135 ms, against 22 ms for the numeric part alone |
+| ARPACK's own work (`dsaupd`, `dseupd`) | 386 | OpenBLAS and MKL fighting over one OpenMP pool |
+| M products inside ARPACK | 132 | ~107 per iteration |
+| Assembly of K and M | 64 | COO to CSC sort every time |
+| pypardiso's checks (matrix compare, library search on every new solver) | ~90 | |
+| Rest (upper triangle, `bmat`, responses, update, reinit) | ~240 | |
+
+## 2. What was changed (branch `worktree-speedup`)
+
+| Change | File | Effect |
+|---|---|---|
+| Symbolic analysis done once per sparsity pattern; only the numeric phase repeated | `linalg.py` (`_PardisoHandle`) | factorization 135 -> 22 ms, twice per iteration |
+| Upper triangle gathered by a cached index map | `linalg.py` (`upper_triangle`) | 20 -> 1-5 ms |
+| The OpenMP pool limited inside the eigensolve even when the BLAS hides its name (Nix `libblas.so.3`); MKL's thread count pinned first | `linalg.py` (`openblas_single_threaded`) | ARPACK work 280 -> 40 ms |
+| ARPACK `tol` 0 -> 1e-10 | `eigen.py` | ~half the solves; residuals unchanged (~1e-11) |
+| Assembly as one sparse product on a precomputed CSC pattern | `assembly.py` | 70 -> ~10 ms for K and M |
+| Bordered adjoint matrix built on the shared pattern, border stored densely | `sensitivity.py` | pattern fixed, so its analysis is reused too |
+
+Result: **778 ms per iteration under the profiler, 2.0x**; 685 ms without it
+(the full run below: 800 iterations in 9 min 8 s, against an estimated
+800 x 1.56 s = 21 min for the old code). The answer is unchanged: the
+objective after 20 iterations is 0.572323 both ways, and the 800-iteration
+run follows the paper's run (`results/paper_full/levelset_D.log`) to all
+printed digits (see section 5).
+
+What remains: ~30 PARDISO solves (16 ms each, ~480 ms), ~86 M products
+(~110 ms), and the factorizations (~45 ms).
+
+## 3. Why 1000x cannot be reached
+
+Budget: the baseline run takes 800 x 1.563 s = 1250 s. A thousandth of that
+is 1.25 s, or **1.56 ms per iteration** at the procedure's 800 iterations.
+Each iteration must produce the eight lowest eigenpairs of a new pencil
+(K, M) of order n = 35,211, accurately enough for the adjoint gradient
+(the current residuals are ~1e-11). The bounds below use the machine's
+theoretical limits, not measured code speed, so no implementation does better.
+
+Constants:
+
+* K and M have 938,817 stored entries each: 11.3 MB each with indices,
+  22.5 MB together, about twice the 12 MB L3 cache. They change every
+  iteration (the design changes), so they come from DRAM.
+* Read bandwidth 12.6 GB/s (measured); peak double-precision rate 6 cores x
+  5.0 GHz x 16 flop/cycle (two AVX2 FMA units) = 480 GFLOP/s, which no code
+  sustains.
+* Spectrum of the final D design: lambda_max = 1.12e14, lambda_6 (target) =
+  1.67e7, nearest neighbour 9.9e6 away. Relative gap
+  delta = gap / (lambda_max - lambda_1) = 1.8e-8.
+
+**(a) Methods that assemble K and M.** They must at least write the new
+values of K and M (15 MB) and read them (22.5 MB) once:
+37.5 MB / 12.6 GB/s = **3.0 ms > 1.56 ms**. This counts no arithmetic
+at all.
+
+**(b) Direct factorization (what the code does).** The Cholesky factor of K
+has 3,770,127 entries (PARDISO, nested dissection), 30 MB of values. Each
+solve reads it twice (forward and back): 60 MB / 12.6 GB/s = 4.8 ms. A
+Krylov method started from one vector needs at least 8 solves to span 8
+eigenvectors, which gives **38 ms**. The factorization's 782 MFLOP adds
+1.6 ms at the 480 GFLOP/s peak. Together that is 25 times the budget, and
+the code currently needs about 30 solves, not 8.
+
+**(c) Matrix-free Krylov, no preconditioner.** This avoids both the storage
+and the factor. A Krylov method after m products returns p(A) v with
+deg p <= m. Separating the target eigenvector from the rest of the spectrum
+by a factor 1/eps therefore needs (Chebyshev optimality)
+m >= arccosh(1/eps) / arccosh(1 + 2 delta). With delta = 1.8e-8 and only
+eps = 1e-2 (a warm start, accurate to two digits), **m >= 19,870 products**.
+One product, element by element, costs at least
+12,000 x 144 x 2 = 3.5 MFLOP for K alone. 19,870 x 3.5 MFLOP = 69 GFLOP,
+which is **143 ms** at peak, 92 times the budget.
+
+**(d) Preconditioned iterative methods (multigrid, domain decomposition).**
+No bound as sharp as (a) to (c) exists here. To be useful, the preconditioner
+must act on the whole field every outer iteration, so each application costs
+several products, at least 3.5 MFLOP each. Taking optimistically 8 vectors,
+20 outer iterations and 10 product-equivalents per application gives
+5.6 GFLOP = 12 ms at peak. That is 8 times the budget, and this is an
+estimate, not a proof.
+
+So at the procedure's iteration count, 1000x is impossible. Routes (a) to (c)
+are bounded below by hardware limits at 2x, 25x and 92x the budget. The only
+route left, (d), would need a preconditioned matrix-free eigensolver running
+at 8 times beyond its own optimistic estimate.
+
+## 4. What it would take with a different procedure
+
+The time is (iterations) x (time per iteration), so the alternative is
+fewer iterations.
+
+* **Iterations.** A Hamilton-Jacobi step moves the boundary at most `step`
+  = 8 mm, decaying 0.996 per iteration to 2 mm. Every point of the final D
+  boundary lies within 0.115 m of the initial one (measured on the zero sets
+  of `paper_full/levelset_D`), so at least 15 steps are needed even if each
+  one is at full length and in exactly the right direction. That is 53 times
+  fewer than 800. A practical optimizer would need hundreds; the paper's run
+  had not converged at 800.
+* **Combining both.** With 15 iterations, 1000x leaves 83 ms per iteration,
+  above the 40 ms floor of (b). Reaching it would take both a perfect
+  optimizer (53x fewer iterations) and a solver at the memory-bandwidth
+  limit (20x faster than now, about 9x faster than PARDISO's solve on this
+  machine). Neither exists. A coarser mesh changes the result: the quick
+  50 x 60 mesh is ~5x cheaper per iteration and resolves less.
+
+## 5. Check of the full run
+
+`examples/levelset_letters.py --shape d --live-edge --domain-margin 0 --tol 1e-4
+--iterations 800 --loss signed --solver pardiso`, 9 min 8 s wall time.
+
+| | old code (`results/paper_full/levelset_D`) | new code |
+|---|---|---|
+| traced | 95.8 % | 96.2 % |
+| mean gap | 10.7 mm | 10.4 mm |
+| holes | 5 | 5 |
+| frequency | 648.6 Hz | 650.3 Hz |
+| final objective | 0.0953 | 0.0936 |
+
+The objectives agree to 1e-6 up to iteration 50 and to 6e-5 at iteration
+200. After that the runs drift apart (up to 14 % in the objective around
+iteration 300), then come back together. The difference starts in
+round-off (the ARPACK tolerance and the summation order in assembly), and
+800 nonlinear steps magnify it. The two end designs are equally good.

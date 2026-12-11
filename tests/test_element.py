@@ -99,3 +99,16 @@ def test_convergence_is_second_order():
     ]
     assert errors[0] > errors[1] > errors[2]
     assert errors[1] / errors[2] > 3.0
+
+
+def test_assembly_matches_plain_triplet_sum(assembler):
+    """The precomputed-pattern assembly equals summing the triplets directly."""
+    import scipy.sparse as sp
+
+    x = np.random.default_rng(5).uniform(0.1, 1.0, assembler.mesh.n_elem)
+    n = assembler.n_free
+    for flat, got in ((assembler._ke_flat, assembler.stiffness(x)), (assembler._me_flat, assembler.mass(x))):
+        ref = sp.coo_matrix((x[assembler._elem_of_entry] * flat, (assembler._rows, assembler._cols)),
+                            shape=(n, n)).tocsc()
+        assert abs(got - ref).max() <= 1e-12 * abs(ref).max()
+        assert got.has_sorted_indices
