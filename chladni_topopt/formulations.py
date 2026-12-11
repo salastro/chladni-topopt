@@ -225,6 +225,75 @@ class MultiObjectiveFormulation:
         )
 
 
+@dataclass(frozen=True)
+class MinMaxFormulation:
+    """Quiet band and lively surround, as one unconstrained min-max.
+
+    ::
+
+        min  max( r / r0,  Avg(L~, phi0) / Avg(L~, phi) ),   r = Avg(L) / Avg(L~)
+
+    Both terms are 1 for the initial design, so the larger one is whichever of
+    the two has improved less.  The maximum is smoothed by a p-norm mean,
+    ``((x1^p + x2^p) / 2)^(1/p)``.  ``combine="product"`` minimises
+    ``x1 * x2 = Avg(L) / Avg(L~)^2`` (relative to the initial design) instead;
+    ``combine="inverse"`` maximises the surround relative to the band, i.e.
+    minimises ``-1 / x1 = -r0 / r``.  There are no constraints.
+    """
+
+    combine: str = "max"
+    p: float = 16.0
+    vstar: None = None
+    constraint_names: tuple[str, ...] = ()
+
+    def responses(
+        self, modes: Sequence[TargetMode], design: DesignState
+    ) -> Responses:
+        n_dof = len(modes[0].phi_full)
+        dphi = np.zeros((1, len(modes), n_dof))
+        x = np.zeros(2)
+        dx = np.zeros((2, len(modes), n_dof))
+        shape_ratio = var_ratio = 0.0
+        for s, mode in enumerate(modes):
+            sel, ref, w, phi = mode.selection, mode.reference, mode.weight, mode.phi_full
+            a, b = AVERAGE.value(sel.shape, phi), AVERAGE.value(sel.surround, phi)
+            da, db = AVERAGE.gradient(sel.shape, phi), AVERAGE.gradient(sel.surround, phi)
+            r0 = ref.avg_shape / ref.avg_surround
+            x[0] += w * a / b / r0
+            x[1] += w * ref.avg_surround / b
+            dx[0, s] = w / r0 * (da / b - a / b**2 * db)
+            dx[1, s] = -w * ref.avg_surround / b**2 * db
+            shape_ratio += w * a / ref.avg_shape
+            var_ratio += w * VARIANCE.value(sel.surround, phi) / ref.var_surround
+        if self.combine == "product":
+            value, weights = x[0] * x[1], x[::-1].copy()
+        elif self.combine == "inverse":
+            value, weights = -1.0 / x[0], np.array([1.0 / x[0] ** 2, 0.0])
+        elif self.combine == "max":
+            top = x.max()  # factored out so a large p cannot overflow
+            value = top * float(np.mean((x / top) ** self.p) ** (1.0 / self.p))
+            weights = 0.5 * (x / value) ** (self.p - 1.0)
+        else:
+            raise ValueError(f"unknown combine {self.combine!r}")
+        dphi[0] = np.tensordot(weights, dx, axes=1)
+        return Responses(
+            names=("objective",),
+            values=np.array([value]),
+            dphi=dphi,
+            dlam=np.zeros((1, len(modes))),
+            dxbar=np.zeros((1, len(design.xbar))),
+            diagnostics={
+                "obj": float(value),
+                "band_ratio": float(x[0]),
+                "surround_inverse": float(x[1]),
+                "avg_shape_ratio": shape_ratio,
+                "avg_surround_ratio": 1.0 / x[1],
+                "var_surround_ratio": var_ratio,
+                "volume_fraction": design.volume_fraction,
+            },
+        )
+
+
 @dataclass
 class SignedPatternFormulation:
     """A loss that only a real nodal line along the target can satisfy.

@@ -49,6 +49,7 @@ from chladni_topopt.config import (  # noqa: E402
 from chladni_topopt.domain import PlateInDomain  # noqa: E402
 from chladni_topopt.formulations import (  # noqa: E402
     ConstraintFormulation,
+    MinMaxFormulation,
     SignedPatternFormulation,
 )
 from chladni_topopt.io import save_design, save_history  # noqa: E402
@@ -123,8 +124,12 @@ def make_formulation(args: argparse.Namespace):
             segments=args.segments, p=args.p,
             piecewise_ratio=not args.global_ratio,
         )
+    if args.loss in ("minmax", "minproduct", "maxratio"):
+        combine = {"minmax": "max", "minproduct": "product", "maxratio": "inverse"}
+        return MinMaxFormulation(combine=combine[args.loss])
     if args.loss == "paper":
-        return ConstraintFormulation(vstar=args.vstar)
+        tau = ConstraintFormulation.tau if args.tau is None else args.tau
+        return ConstraintFormulation(eps=args.eps, tau=tau, vstar=args.vstar)
     common = dict(gamma=args.gamma, radius=args.zone_radius, vstar=args.vstar)
     if args.loss == "correlation":
         return CorrelationFormulation(**common)
@@ -236,13 +241,19 @@ def main() -> None:
     )
     parser.add_argument(
         "--tau", type=float, default=None,
-        help="signed loss: also cap the surround variance at tau times its "
-        "initial value (Eq. 14 of the paper; off by default)",
+        help="cap the surround variance at tau times its initial value (Eq. 14 of "
+        "Xue et al.); signed loss: off by default; paper loss: 0.4 by default",
     )
     parser.add_argument(
-        "--loss", choices=["signed", "paper", "correlation", "tilt", "kl"], default="signed",
+        "--eps", type=float, default=ConstraintFormulation.eps,
+        help="paper loss: cap on the band amplitude relative to the initial design",
+    )
+    parser.add_argument(
+        "--loss", choices=["signed", "paper", "minmax", "minproduct", "maxratio", "correlation", "tilt", "kl"], default="signed",
         help="signed: scale-free band ratio + sign agreement + zone-energy guard; "
-        "paper: Eq. (15) of Xue et al.; correlation / tilt / kl: the physical "
+        "paper: Eq. (15) of Xue et al.; minmax / minproduct: band ratio and inverse "
+        "surround amplitude, no constraints; maxratio: maximise surround over band; "
+        "correlation / tilt / kl: the physical "
         "losses of chladni_topopt.physical_formulations",
     )
     parser.add_argument(
