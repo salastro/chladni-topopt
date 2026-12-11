@@ -306,3 +306,54 @@ The other randomized techniques, judged against what dominates here:
 
 Conclusion: randomized linear algebra does not help this procedure. The
 best case is the sketched orthogonalization, worth about 5 %.
+
+## 9. Changing the procedure: how far can it go with the same results?
+
+Each change is judged against the original full-resolution run: the final
+design's Phi is interpolated to the 100 x 120 mesh, the full-resolution
+mode with the highest MAC to the run's own mode is taken, and its nodal
+lines are scored there. Loop time only (no start-up or plots), on the code
+from section 2.
+
+D (original: 800 iterations, 1250 s, traced 95.8 %, gap 10.7 mm, 5 holes, 649 Hz):
+
+| Change | Iterations | Loop | Speed-up | Traced (full res) | Gap | Holes | Hz |
+|---|---|---|---|---|---|---|---|
+| quick mesh (50 x 60) | 377 | 38.6 s | 32x | 97.0 % | 12.1 mm | 4 | 717 |
+| + ARPACK tol 1e-6 | 352 | 34.9 s | 36x | 97.0 % | 12.1 mm | 4 | 717 |
+| + step 16 mm, decay 0.99 | 221 | 26.4 s | 47x | 96.6 % | 12.4 mm | 4 | 719 |
+| step 16 mm / 0.99 + stopping tol 1e-3 | 140 | 19.1 s | 65x | 97.5 % | 12.4 mm | 4 | 717 |
+| **step 24 mm / 0.98 + stopping tol 1e-3** | **110** | **12.4 s** | **101x** | **95.1 %** | **13.6 mm** | **5** | **683** |
+| 3x coarser mesh (33 x 40) | 151 | 6.6 s | 190x | 84.6 % | 28.2 mm | 4 | 725 |
+| 3x coarser + step 24 / tol 1e-3 | 84 | 4.4 s | 285x | 86.6 % | 24.2 mm | 4 | 724 |
+| 4x coarser mesh (25 x 30) | 569 | 21.9 s | 57x | 84.8 % | 34.6 mm | 4 | 709 |
+
+U (paper: 274 iterations, 100 % traced, gap 12.0 mm, 19 holes, 807 Hz;
+loop logged 789 s on the old code, about 440 s clean):
+
+| Change | Iterations | Loop | Traced (full res) | Gap | Holes | Hz |
+|---|---|---|---|---|---|---|
+| quick mesh | 800 (not converged) | 188 s | 43.7 % (mode does not carry over, MAC 0.55) | 82 mm | 9 | 876 |
+| quick + step 24 mm / 0.98 + tol 1e-3 | 181 | 24.6 s | 100 % | 21.0 mm | 9 | 844 |
+
+Also tried, and slower than ARPACK on the quick mesh: carrying the block of
+modes from one design to the next (block shift-invert passes, then block
+Krylov with Rayleigh-Ritz). It needed 180-270 ms per iteration against
+about 100 ms, because a pass with shift 0 converges slowly for modes 6 to 8.
+
+Findings:
+
+* The quick mesh is as coarse as the results allow. A 3x or 4x coarser mesh
+  drops the D below 87 % and widens the gap 2-3x, because the target band
+  and gap, already one element wide on the quick mesh, get wider.
+* Larger, faster-decaying steps and a looser stop cut the D's iterations
+  from 800 to 110 with the same traced fraction.
+* The best result-preserving setting is about 100x on the D and 20-30x on
+  the U. The U keeps 100 % traced, but its gap grows from 12 to 21 mm and
+  it ends with fewer holes. The carrier frequency moves by 5-10 % on both.
+* 1000x would need about 11 ms per iteration at 110 iterations. On the
+  quick mesh the eigensolve alone takes about 80 ms (30 solves of 1.8 ms
+  plus about 88 products with M), and the Python work around it about
+  30 ms. So the remaining 10x needs both a compiled loop and an eigensolve
+  about 7 times cheaper at the same accuracy. None of the methods in
+  sections 6-8 provides that.

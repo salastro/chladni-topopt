@@ -187,6 +187,8 @@ class _PardisoHandle:
         if solver is not None:
             try:
                 solver.free_memory(everything=True)
+            except ImportError:
+                pass  # interpreter shutting down: the process frees everything
             finally:
                 self._solver = None
 
