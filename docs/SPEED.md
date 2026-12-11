@@ -262,3 +262,47 @@ one unproven route, (d), misses it by more than three orders of magnitude
 in practice. A different multigrid (geometric, thickness-robust smoothers)
 could do better than pyamg's default, but it would need to be about 2900
 times faster than this measurement.
+
+## 8. Randomized linear algebra
+
+Measured: a shift-invert block Krylov eigensolver (Halko-Martinsson-Tropp
+range finder followed by Rayleigh-Ritz), with random starting blocks and
+with the previous modes, against the code's ARPACK. Same design pair as
+section 7, threads limited as in the code.
+
+| Start block, q block solves | Time | max residual |
+|---|---|---|
+| ARPACK, warm (the code) | 345 ms | ~1e-11 |
+| 12 random columns, q = 4 | 415 ms | 2.0e-2 |
+| 12 random columns, q = 6 | 883 ms | 2.2e-5 |
+| 16 random columns, q = 6 | 1044 ms | 3.0e-6 |
+| previous 8 modes + 4 random, q = 4 | 428 ms | 2.0e-5 |
+| previous 8 modes + 4 random, q = 6 | 690 ms | 6.4e-8 |
+| previous 12 modes, q = 4 | 400 ms | 1.6e-6 |
+| previous 12 modes, q = 6 | 709 ms | 6.6e-9 |
+
+A random start is the worst choice: it has to find the low modes from
+scratch, while the previous design's modes are already accurate to about
+1e-2. Adding random columns to the previous modes does not help either.
+No variant reaches ARPACK's accuracy in ARPACK's time. The cost is in
+passes over the Cholesky factor, and randomization does not reduce those.
+
+The other randomized techniques, judged against what dominates here:
+
+* Sketched Rayleigh-Ritz and sketched GMRES (Nakatsukasa and Tropp, SIMAX
+  2024) make the orthogonalization inside Krylov methods cheaper. Here
+  that is ARPACK's `dsaupd`, about 40 ms per iteration after the thread
+  fix, so it saves at most about 40 ms (5 %).
+* Randomized Nystrom preconditioning (Frangella, Tropp and Udell) needs a
+  spectrum that decays fast, so a low-rank part plus a shift captures the
+  matrix. K's eigenvalues climb steadily from 1e6 to 1e14 with no low-rank
+  part, so it does not apply.
+* Randomized Cholesky (rchol, Chen, Liang and Biros) works on symmetric
+  diagonally dominant and Laplacian matrices. The Mindlin plate stiffness
+  is neither, and the exact factorization already costs only 22 ms.
+* Low-rank updates of the factor: one step changes the elements along the
+  whole boundary, a correction of rank in the thousands, so refactoring
+  (22 ms) is cheaper.
+
+Conclusion: randomized linear algebra does not help this procedure. The
+best case is the sketched orthogonalization, worth about 5 %.
