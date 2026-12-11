@@ -169,3 +169,64 @@ The objectives agree to 1e-6 up to iteration 50 and to 6e-5 at iteration
 iteration 300), then come back together. The difference starts in
 round-off (the ARPACK tolerance and the summation order in assembly), and
 800 nonlinear steps magnify it. The two end designs are equally good.
+
+## 6. Literature check: faster methods and known lower bounds
+
+Searched December 2026 for methods that could change the conclusion.
+
+**Cheaper eigensolves per iteration.**
+
+* Combined Approximations (Kirsch) and block CA with shifting (Sun, Zhao, Yu
+  and Zheng) reuse an earlier factorization and solve a reduced eigenproblem.
+  They avoid the 22 ms refactorization but still apply the old factor at
+  least once per wanted mode, so they stay under bound (b): at least 8 x
+  4.8 ms. They are also approximate, with error indicators deciding when to
+  refactor.
+* Krylov subspace recycling (Wang, de Sturler and Paulino 2007; Bolten and
+  de Sturler 2022) recycles search spaces across slowly changing systems.
+  It lowers the number of products, but it is still a Krylov method, so
+  bound (c) applies to it if there is no preconditioner.
+* Multilevel solvers (Ferrari, Lazarov and Sigmund) and multigrid-
+  preconditioned CG (Amir et al. 2014; Peetz and Elbanna 2021) are the
+  class (d) route. For thin plates the stiffness condition number grows
+  like t^-2, and no source found shows LOBPCG with AMG staying
+  thickness-robust on Reissner-Mindlin plates.
+
+**Fewer iterations.** Blauth and Sturm (SMO 2023, arXiv 2303.15070) derive
+quasi-Newton (L-BFGS) updates for level-set topology optimization that need
+"substantially less iterations ... while demanding only slightly more
+numerical resources per iteration". The only figure found, from a secondary
+summary, is about 125 iterations against more than 500. A gain of that size
+(about 4x) with the 2x here gives about 8x, still more than 100 times short
+of 1000x. Their method uses the topological derivative, which also lets new
+holes appear.
+
+**Lower bounds.**
+
+* Matrix-vector query model: Simchowitz, El Alaoui and Recht
+  (arXiv 1804.01221) prove a lower bound of order r log d / sqrt(gap)
+  products for the top-r eigenspace. Block Lanczos attains it, and it holds
+  for any adaptive or randomized algorithm that touches the matrix only
+  through products. It is a worst case over a family of random matrices,
+  not a bound for this matrix. For this matrix, bound (c) (Chebyshev
+  optimality of Krylov polynomials) applies.
+* Algorithms that use the matrix entries or structure (factorizations,
+  multigrid): no superlinear arithmetic lower bound is known for any
+  explicit family of matrices. Kumar and Volk (arXiv 1904.01182) call
+  proving one "a central open problem in algebraic complexity theory". Peng
+  and Vempala note that even beating matrix-multiplication time for sparse
+  systems was long open, and hardness results there are conditional.
+
+Conclusion: the literature offers no method or library that would make
+1000x plausible. Its best ideas, reanalysis, recycling, multigrid and
+quasi-Newton, are worth single-digit factors. A proof covering every
+algorithm would settle an open problem in complexity theory, so section 3's
+proofs by method class are as far as a proof can go today.
+
+Sources: https://arxiv.org/pdf/2305.08110 ,
+https://typeset.io/pdf/eigenvalue-topology-optimization-via-efficient-multilevel-pecyvaxw9n.pdf ,
+https://ideals.illinois.edu/items/11172 , https://arxiv.org/pdf/2303.15070 ,
+https://link.springer.com/10.1007/s00158-023-03653-2 ,
+https://arxiv.org/abs/1804.01221v1 , https://arxiv.org/pdf/1904.01182 ,
+https://cacm.acm.org/research-highlights/solving-sparse-linear-systems-faster-than-matrix-multiplication ,
+https://web3.arxiv.org/pdf/2412.20094
