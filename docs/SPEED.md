@@ -3,7 +3,7 @@
 Question: can the level-set procedure run 1000 times faster? It cannot on
 this machine. The procedure's own iteration count leaves 1.56 ms per
 iteration. Section 3 shows that every known way of computing the eigenpairs
-costs at least twice that, and the method the code uses at least 25 times. Section 2 lists what was gained (2.0-2.3x), and
+costs at least twice that, and at least twice for the method the code uses. Section 2 lists what was gained (2.0-2.3x), and
 section 4 lists what a different procedure would have to give up to come close.
 
 Machine: Intel i7-10750H, 6 cores, 5.0 GHz maximum, 12 MB L3, 15 GB RAM,
@@ -75,13 +75,18 @@ values of K and M (15 MB) and read them (22.5 MB) once:
 37.5 MB / 12.6 GB/s = **3.0 ms > 1.56 ms**. This counts no arithmetic
 at all.
 
-**(b) Direct factorization (what the code does).** The Cholesky factor of K
-has 3,770,127 entries (PARDISO, nested dissection), 30 MB of values. Each
-solve reads it twice (forward and back): 60 MB / 12.6 GB/s = 4.8 ms. A
-Krylov method started from one vector needs at least 8 solves to span 8
-eigenvectors, which gives **38 ms**. The factorization's 782 MFLOP adds
-1.6 ms at the 480 GFLOP/s peak. Together that is 25 times the budget, and
-the code currently needs about 30 solves, not 8.
+**(b) Direct factorization (what the code does).** A factorization needs K
+assembled, so bound (a) already applies: 3.0 ms. Beyond that, the factor
+must be built and read. The Cholesky factor of K here has 3,770,127 entries
+(PARDISO, nested dissection), 30 MB of values. Each solve reads it twice
+(forward and back): 60 MB / 12.6 GB/s = **4.8 ms** per pass. A block solve
+reads it once for all right-hand sides, so this is the cost of the whole
+eigensolve if one block pass were enough. Building the factor (782 MFLOP)
+adds 1.6 ms at peak. Any fill-reducing ordering keeps at least K's own
+pattern in the factor (487k entries), so even an ideal ordering costs
+0.6 ms per pass on top of (a). So the floor is at least 3.0 ms, and 6.4 ms
+for this factor: 2 to 4 times the budget. The code currently does about
+30 single-vector solves.
 
 **(c) Matrix-free Krylov, no preconditioner.** This avoids both the storage
 and the factor. A Krylov method after m products returns p(A) v with
@@ -102,7 +107,7 @@ several products, at least 3.5 MFLOP each. Taking optimistically 8 vectors,
 estimate, not a proof.
 
 So at the procedure's iteration count, 1000x is impossible. Routes (a) to (c)
-are bounded below by hardware limits at 2x, 25x and 92x the budget. The only
+are bounded below by hardware limits at 2x, 2-4x and 92x the budget. The only
 route left, (d), would need a preconditioned matrix-free eigensolver running
 8 times faster than its own optimistic estimate.
 
@@ -145,10 +150,10 @@ fewer iterations.
   fewer than 800. A practical optimizer would need hundreds; the paper's run
   had not converged at 800.
 * **Combining both.** With 15 iterations, 1000x leaves 83 ms per iteration,
-  above the 40 ms floor of (b). Reaching it would take both a perfect
-  optimizer (53x fewer iterations) and a solver at the memory-bandwidth
-  limit (20x faster than now, about 9x faster than PARDISO's solve on this
-  machine). Neither exists. A coarser mesh changes the result: the quick
+  above every floor in section 3. Reaching it would take both a perfect
+  optimizer (53x fewer iterations) and an eigensolve-plus-adjoint about 9x
+  faster than now (83 ms against 685-778 ms). The optimizer does not
+  exist; section 7 measures how close a multigrid eigensolver comes. A coarser mesh changes the result: the quick
   50 x 60 mesh is ~5x cheaper per iteration and resolves less.
 
 ## 5. Check of the full run
@@ -179,8 +184,7 @@ Searched December 2026 for methods that could change the conclusion.
 * Combined Approximations (Kirsch) and block CA with shifting (Sun, Zhao, Yu
   and Zheng) reuse an earlier factorization and solve a reduced eigenproblem.
   They avoid the 22 ms refactorization but still apply the old factor at
-  least once per wanted mode, so they stay under bound (b): at least 8 x
-  4.8 ms. They are also approximate, with error indicators deciding when to
+  least once, so they stay under bounds (a) and (b): at least 3.0 ms. They are also approximate, with error indicators deciding when to
   refactor.
 * Krylov subspace recycling (Wang, de Sturler and Paulino 2007; Bolten and
   de Sturler 2022) recycles search spaces across slowly changing systems.
@@ -230,3 +234,31 @@ https://link.springer.com/10.1007/s00158-023-03653-2 ,
 https://arxiv.org/abs/1804.01221v1 , https://arxiv.org/pdf/1904.01182 ,
 https://cacm.acm.org/research-highlights/solving-sparse-linear-systems-faster-than-matrix-multiplication ,
 https://web3.arxiv.org/pdf/2412.20094
+
+## 7. Measurement of route (d): multigrid-preconditioned eigensolver
+
+pyamg 5.4.1, smoothed aggregation (3 levels, near-null space one constant
+per DOF type), as the preconditioner of LOBPCG. Block of 12 vectors,
+started from the previous design's modes, on the real full-resolution K and
+M (checkpoint design with every boundary moved 4 mm, i.e. one step). Same
+thread settings as the code.
+
+| Eigensolve (8 modes) | Time | max residual |
+|---|---|---|
+| ARPACK shift-invert + PARDISO (the code) | 547 ms | ~1e-11 |
+| LOBPCG + SA-AMG, 10 iterations | 2.5 s | 1.2e-5 |
+| LOBPCG + SA-AMG, 20 iterations | 4.5 s | 2.0e-9 |
+| LOBPCG + default SA-AMG, 40 iterations | 7.4 s | 1.3e-7 |
+
+One CG solve preconditioned by the AMG cycle needs 40 iterations (about
+700 ms) to reach 1e-8, against 13 ms for a PARDISO solve. The weak
+material in the holes (a large jump in the coefficients) and the
+fourth-order plate operator are what AMG handles badly here (see
+section 6). Measured this way, route (d) is about 8 times slower than the
+current code, and about 2900 times over the 1.56 ms budget.
+
+Updated conclusion: routes (a) to (c) are proven to miss the budget, and the
+one unproven route, (d), misses it by more than three orders of magnitude
+in practice. A different multigrid (geometric, thickness-robust smoothers)
+could do better than pyamg's default, but it would need to be about 2900
+times faster than this measurement.
