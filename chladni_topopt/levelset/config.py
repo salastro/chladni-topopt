@@ -137,7 +137,9 @@ def build_levelset_problem(
         ),
         filter=NodalToElement(mesh),
         projection=WangHeaviside(width=width),
-        eigen_solver=ShiftInvertEigen(n_modes=parts.n_modes, factorizer=parts.factorizer),
+        eigen_solver=ShiftInvertEigen(
+            n_modes=parts.n_modes, factorizer=parts.factorizer, gpu_products=parts.gpu_products
+        ),
         factorizer=parts.factorizer,
         formulation=formulation,
         selections=parts.selections,

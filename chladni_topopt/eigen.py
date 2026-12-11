@@ -86,7 +86,11 @@ class ShiftInvertEigen:
     tol: float = 1e-10
     factorizer: Factorizer = field(default_factory=default_factorizer)
     warm_start: bool = True
+    #: Do ARPACK's products with M on a CUDA GPU (see :mod:`.gpu`). The
+    #: solves stay with ``factorizer`` on the CPU.
+    gpu_products: bool = False
     _previous: np.ndarray | None = field(default=None, init=False, repr=False)
+    _gpu_m: object = field(default=None, init=False, repr=False)
 
     def solve(self, k: sp.spmatrix, m: sp.spmatrix, dofs: DofSet) -> EigenSolution:
         shifted = k if self.sigma == 0.0 else k - self.sigma * m
@@ -103,11 +107,21 @@ class ShiftInvertEigen:
             # One starting vector with a component along every wanted mode.
             v0 = self._previous.sum(axis=1)
 
+        m_op = m.tocsc()
+        if self.gpu_products:
+            from .gpu import GPUProductOperator
+
+            if self._gpu_m is None or self._gpu_m.shape != m.shape:
+                self._gpu_m = GPUProductOperator(m)
+            else:
+                self._gpu_m.update(m)
+            m_op = self._gpu_m
+
         with openblas_single_threaded():
             values, vectors = eigsh(
                 k.tocsc(),
                 k=self.n_modes,
-                M=m.tocsc(),
+                M=m_op,
                 sigma=self.sigma,
                 which="LM",
                 tol=self.tol,
