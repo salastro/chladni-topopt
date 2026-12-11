@@ -137,7 +137,10 @@ TUNED = {
 
 def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfig]:
     (lx, ly), loops, curves, mode, holes = LETTERS[args.shape]
-    if args.plate is not None and (args.plate == "sideways") != (lx > ly):
+    # Options added later are read with their defaults, so settings built by
+    # hand (as in the tests) without them still work.
+    plate = getattr(args, "plate", None)
+    if plate is not None and (plate == "sideways") != (lx > ly):
         # Turn the plate (and its hole grid) the other way round.
         lx, ly, holes = ly, lx, holes[::-1]
     if callable(curves):
@@ -171,12 +174,14 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
             SignedPatternFormulation(vstar=args.vstar)
             if args.loss == "signed"
             else ConstraintFormulation(
-                eps=args.eps,
-                tau=ConstraintFormulation.tau if args.tau is None else args.tau,
+                eps=getattr(args, "eps", ConstraintFormulation.eps),
+                tau=ConstraintFormulation.tau if getattr(args, "tau", None) is None else args.tau,
                 vstar=args.vstar,
             )
         ),
-        optimizer=OptimizerConfig(max_iterations=args.iterations, tol=args.tol),
+        optimizer=OptimizerConfig(
+            max_iterations=args.iterations, tol=getattr(args, "tol", OptimizerConfig.tol)
+        ),
         solver=args.solver,
         **extra,
     )
