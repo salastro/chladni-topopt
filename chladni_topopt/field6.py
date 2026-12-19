@@ -341,14 +341,17 @@ class HarvesterFormulation:
 
     ::
 
-        min  c0 / c,      c = Q^2 / lambda,   Q = sum_{e in patch} s_e q_e
+        min  c0 / c,      c = Q^2 / lambda,   Q = sum_{e in patch} s_e A_e q_e
         s.t. ln(|d| / freq_tol) <= 0          (tuned to the excitation)
              1 - u - kappa_patch <= 0         (one strain sign under the patch)
 
     ``q = T phi`` is the curvature trace per element (:func:`.usm.trace_curvature_operator`)
-    and ``phi`` the mass-normalised mode, so ``Q^2 / lambda`` is, up to the
-    patch's material constants, the square of the electromechanical coupling
-    factor ``k^2``: the share of the mode's strain energy the patch converts.
+    and ``A_e`` the element area.  With ``phi`` mass-normalised,
+    ``lambda = phi^T K phi`` is twice the modal strain energy, so
+    ``Q^2 / lambda`` is, up to the patch's material constants, the
+    electromechanical coupling factor ``k^2``: the share of the mode's strain
+    energy the patch converts.  It equals the scale-free ``Q^2 / phi^T K phi``
+    on the normalised mode; the adjoint's normalisation row accounts for that.
     ``u`` is the strain-sign uniformity of :class:`.usm.StatorFormulation`.
     """
 
@@ -366,18 +369,24 @@ class HarvesterFormulation:
 
     def __post_init__(self) -> None:
         self._trace = trace_curvature_operator(self.mesh)
-        self._s = self.patch.weights(self.mesh)
+        # Polarity times element area: Q is then the integral of the
+        # curvature trace over the patch, the same on every mesh.
+        self._s = self.patch.weights(self.mesh) * self.mesh.dx * self.mesh.dy
 
     def charge(self, phi: np.ndarray):
-        """Patch charge ``Q``, sign uniformity ``u`` and their ``d/dphi``."""
+        """Patch charge ``Q`` (curvature trace integrated over the patch), sign
+        uniformity ``u`` and their ``d/dphi``."""
         s = self._s
         q = self._trace @ phi
         on = s != 0
         mag = np.sqrt(q[on] ** 2 + self.delta**2)
-        Q, A = float(s[on] @ q[on]), float(mag.sum())
+        area = np.abs(s[on])
+        # u = Q^2 / A^2 with A = sum |s_e| |q_e|: 1 when every element has the
+        # sign its polarity expects, whatever the weights.
+        Q, A = float(s[on] @ q[on]), float(area @ mag)
         u = Q * Q / (A * A)
         du_dq = np.zeros(self.mesh.n_elem)
-        du_dq[on] = 2.0 * Q / A**2 * s[on] - 2.0 * Q**2 / A**3 * q[on] / mag
+        du_dq[on] = 2.0 * Q / A**2 * s[on] - 2.0 * Q**2 / A**3 * area * q[on] / mag
         return Q, self._trace.T @ s, u, self._trace.T @ du_dq
 
     def responses(self, modes: Sequence[TargetMode], design: DesignState) -> Responses:

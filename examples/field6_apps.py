@@ -125,7 +125,12 @@ def setup(app: str):
         )
     if app == "haptics":
         lx, ly = 2.4, 2.0
-        touch = _box(1.2, 1.0, 0.55, 0.45)
+        # Half-size of the touch area in metres, "hx,hy" (FIELD6_TOUCH): a
+        # node-free area must fit inside the bound r0 = 2.405 / k of
+        # tools/field6/inphase_haptics_bound.py.
+        import os
+        hx, hy = (float(v) for v in os.environ.get("FIELD6_TOUCH", "0.55,0.45").split(","))
+        touch = _box(1.2, 1.0, hx, hy)
         return dict(
             material=GLASS, boundary=FreeEdges(), lx=lx, ly=ly, shift=-1.0e4,
             solid=(touch,), mode=18, holes=(6, 5), scale=40.0,

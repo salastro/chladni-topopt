@@ -33,7 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import matplotlib
@@ -54,9 +54,14 @@ from chladni_topopt.config import (  # noqa: E402
 )
 from chladni_topopt.io import save_history  # noqa: E402
 from chladni_topopt.levelset import LevelSetConfig, build_levelset_problem  # noqa: E402
+from chladni_topopt.material import SolidVoidErsatz  # noqa: E402
 from chladni_topopt.metrics import nodal_line_fit, nodal_lines  # noqa: E402
 from chladni_topopt.regularizers import count_holes  # noqa: E402
-from chladni_topopt.usm import StatorFormulation, StatorGeometry  # noqa: E402
+from chladni_topopt.usm import (  # noqa: E402
+    StatorFormulation,
+    StatorGeometry,
+    StatorPerformanceFormulation,
+)
 
 #: Phosphor bronze (CuSn8), a common stator metal.
 BRONZE = MaterialConfig(e1=110e9, rho1=8800.0, poisson=0.3)
@@ -64,6 +69,38 @@ ELEMENT = 0.02
 #: Spectrum positions (1-based, rigid-body modes included) of the push and
 #: drag modes of the initial perforated plate; ``--inspect`` lists them.
 PUSH_MODE, DRAG_MODE = 6, 7
+
+
+@dataclass(frozen=True)
+class PenalisedErsatz(SolidVoidErsatz):
+    """Stiffness ``e (e_void + (1 - e_void) xbar^power)``, mass linear as before.
+
+    With ``power = 1`` a grey element is as stiff for its weight as the plate,
+    and a design can lean on a band of intermediate density that the cut
+    plate does not have.  With ``power = 3`` grey is soft for its weight and
+    behaves like the hole it becomes when the plate is cut.
+    """
+
+    power: float = 3.0
+
+    def youngs(self, xbar):
+        return self.e * (self.e_void + (1.0 - self.e_void) * np.asarray(xbar) ** self.power)
+
+    def d_youngs(self, xbar):
+        x = np.maximum(np.asarray(xbar), 0.0)
+        return self.e * (1.0 - self.e_void) * self.power * x ** (self.power - 1.0)
+
+
+def penalise(problem, power: float):
+    """Swap the problem's material for :class:`PenalisedErsatz` (analysis and adjoint)."""
+    if power == 1.0:
+        return problem
+    base = problem.analysis.material
+    material = PenalisedErsatz(e=base.e, rho=base.rho, e_void=base.e_void,
+                               rho_void=base.rho_void, power=power)
+    problem.analysis.material = material
+    problem.analysis.sensitivity.material = material
+    return problem
 
 
 def build(args):
@@ -84,10 +121,23 @@ def build(args):
     factor = getattr(args, "coarsen", None) or (2 if args.quick else 1)
     if factor > 1:
         config = config.coarsen(factor)
-    formulation = StatorFormulation(
-        mesh=config.mesh.build(), geometry=geom, split=args.split,
-        kappa_patch=args.kappa_patch, support_weight=args.support_weight,
-    )
+    if getattr(args, "loss", "pattern") == "perf":
+        # Performance loss: tip-ellipse area, matched frequencies, one strain
+        # sign per patch, and a support point still in both modes, wherever
+        # it falls.  No nodal-line targets, so no corridors either.
+        args.no_protect = True
+        formulation = StatorPerformanceFormulation(
+            mesh=config.mesh.build(), geometry=geom, split=args.split,
+            split_target=getattr(args, "split_target", 0.0), kappa_patch=args.kappa_patch,
+            support_max=getattr(args, "support_max", 0.0025),
+            freq_hz=getattr(args, "freq_hz", None), freq_tol=getattr(args, "freq_tol", 0.02),
+        )
+    else:
+        formulation = StatorFormulation(
+            mesh=config.mesh.build(), geometry=geom, split=args.split,
+            split_target=getattr(args, "split_target", 0.0),
+            kappa_patch=args.kappa_patch, support_weight=getattr(args, "support_weight", 0.0),
+        )
     config = replace(config, formulation=formulation)
     levelset = LevelSetConfig(
         holes=tuple(args.holes),
@@ -98,6 +148,11 @@ def build(args):
         protect_target=not args.no_protect,
         perimeter_weight=args.perimeter_weight,
         live_edge=args.live_edge,
+        # A smaller floor on the boundary move lets the split settle inside
+        # its tolerance instead of stepping across it (default: the paper's).
+        step_min=getattr(args, "step_min", None) or LevelSetConfig.step_min,
+        width=getattr(args, "width", None) or LevelSetConfig.width,
+        step=getattr(args, "step", None) or LevelSetConfig.step,
     )
     return geom, config, levelset
 
@@ -204,9 +259,14 @@ def plot_history(history, path):
     split = 100 * np.abs(f[:, 1] - f[:, 0]) / (0.5 * (f[:, 0] + f[:, 1]))
     axes[1].semilogy(it, np.maximum(split, 1e-4))
     axes[1].set_ylabel("|f_B - f_A| / f (%)")
-    for key, label in (("band_ratio_A", "band ratio A"), ("band_ratio_B", "band ratio B")):
-        axes[2].semilogy(it, history.diagnostic(key), label=label)
-    axes[2].set_ylabel("r / r0")
+    if "perf" in history.records[0].diagnostics:
+        for key, label in (("perf_A", "push at tip"), ("perf_B", "drag at tip"), ("perf", "ellipse area")):
+            axes[2].plot(it, history.diagnostic(key), label=label)
+        axes[2].set_ylabel("tip motion per volt / start")
+    else:
+        for key, label in (("band_ratio_A", "band ratio A"), ("band_ratio_B", "band ratio B")):
+            axes[2].semilogy(it, history.diagnostic(key), label=label)
+        axes[2].set_ylabel("r / r0")
     axes[2].legend()
     for ax in axes:
         ax.set_xlabel("iteration")
@@ -225,7 +285,28 @@ def main() -> None:
     parser.add_argument("--drag-mode", type=int, default=DRAG_MODE)
     parser.add_argument("--holes", type=int, nargs=2, default=(5, 4))
     parser.add_argument("--split", type=float, default=0.005, help="allowed |f_B - f_A| / f")
+    parser.add_argument("--loss", choices=["pattern", "perf"], default="pattern",
+                        help="pattern: nodal lines on the target curves (the paper's loss); "
+                             "perf: tip-ellipse area with free support point")
+    parser.add_argument("--support-max", type=float, default=0.0025,
+                        help="perf loss: bound on w_A^2/msq_A + w_B^2/msq_B at the support")
+    parser.add_argument("--freq-hz", type=float, default=None,
+                        help="perf loss: operating frequency of the full-size plate (mean of A and B)")
+    parser.add_argument("--freq-tol", type=float, default=0.02)
+    parser.add_argument("--split-target", type=float, default=0.0,
+                        help="model split to aim at, as a fraction; minus the measured "
+                             "model-to-cut bias gives a cut plate with equal frequencies")
     parser.add_argument("--kappa-patch", type=float, default=0.05)
+    parser.add_argument("--power", type=float, default=1.0,
+                        help="stiffness exponent of the ersatz void: E ~ xbar^power, mass linear")
+    parser.add_argument("--step-min", type=float, default=None,
+                        help="floor of the level-set boundary move, metres (default 0.002)")
+    parser.add_argument("--width", type=float, default=None,
+                        help="Heaviside half-width in metres (default: the paper's 0.08)")
+    parser.add_argument("--step", type=float, default=None,
+                        help="initial boundary move per iteration in metres (default 0.008)")
+    parser.add_argument("--init", type=Path, default=None,
+                        help="start from the nodal Phi saved in a design.npz (polish stage)")
     parser.add_argument("--support-weight", type=float, default=0.0,
                         help="weight of the support motion of both modes in the objective")
     parser.add_argument("--perimeter-weight", type=float, default=0.2)
@@ -240,7 +321,15 @@ def main() -> None:
         args.outdir = Path("results") / ("usm_stator_quick" if args.quick else "usm_stator")
 
     geom, config, levelset = build(args)
-    problem = build_levelset_problem(config, levelset)
+    problem = penalise(build_levelset_problem(config, levelset), args.power)
+    if args.init is not None:
+        # Polish: restart from a saved design, typically with a narrower
+        # Heaviside band so the grey boundary the model sees is closer to the
+        # cut plate.  Frozen regions are re-imposed by the problem as usual.
+        phi = np.load(args.init)["phi"]
+        if phi.shape != problem.x0.shape:
+            raise ValueError(f"{args.init}: Phi has {phi.shape}, mesh needs {problem.x0.shape}")
+        problem = replace(problem, initial=phi)
 
     if args.inspect:
         state = problem.analysis.solve(problem.x0)

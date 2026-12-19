@@ -209,6 +209,10 @@ class StatorFormulation:
     kappa: float = 0.05
     eta_min: float = 0.5
     split: float = 0.005
+    #: Target of ``d``: 0 asks for equal frequencies in the model.  A defect
+    #: correction sets it to minus the model-to-cut bias of the split, so the
+    #: *cut* plate lands on equal frequencies (see ``examples/usm_stator.py``).
+    split_target: float = 0.0
     split_floor: float = 1e-4
     kappa_patch: float = 0.05
     tip_min: float = 0.5
@@ -317,7 +321,7 @@ class StatorFormulation:
 
         # Frequency split.
         la, lb = modes[0].value, modes[1].value
-        d = (lb - la) / (lb + la)
+        d = (lb - la) / (lb + la) - self.split_target
         sq = d**2 + self.split_floor**2
         values[5] = 0.5 * np.log(sq) - np.log(self.split)
         dd = np.array([-2.0 * lb, 2.0 * la]) / (la + lb) ** 2
@@ -382,4 +386,186 @@ class StatorFormulation:
             dlam=dlam,
             dxbar=dxbar,
             diagnostics=diag,
+        )
+
+
+@dataclass
+class StatorPerformanceFormulation:
+    """The stator posed by what the motor does, not by where its nodal lines lie.
+
+    ``modes[0]`` is the push mode, ``modes[1]`` the drag mode, both
+    mass-normalised.  A patch group drives its mode with a modal force
+    proportional to its charge coefficient ``Q_s`` (see :meth:`StatorFormulation._patch`);
+    with a constant modal damping ratio the resonant tip motion is
+    ``Q_s m_s / lambda_s`` per volt, with ``m_A = w`` at the tip (push, normal
+    to the plate) and ``m_B = theta_x`` at the tip (tilt, which drags the
+    slider).  The tip ellipse's area is proportional to their product::
+
+        min  -ln|P_A / P_A0| - ln|P_B / P_B0|,      P_s = Q_s m_s / lambda_s
+        s.t. ln(|d - d*| / split) <= 0                    (frequency match)
+             1 - u_s - kappa_patch <= 0,  s in {A, B}     (one strain sign per patch)
+             ln(S / support_max) <= 0                     (somewhere still in both)
+
+    ``S`` is a soft minimum, over solid nodes of one quadrant (the design is
+    mirror-symmetric) outside the tip pad and the patches, of
+    ``w_A^2 / msq_A + w_B^2 / msq_B``, with ``msq`` the plate's mean ``w^2``:
+    the stator can be held at that node and its mirror images.  The support
+    point is not prescribed; it goes wherever both modes are still.  The
+    nodal-line targets only name the modes for MAC tracking.
+    """
+
+    mesh: StructuredQuadMesh
+    geometry: StatorGeometry
+    split: float = 0.005
+    split_target: float = 0.0
+    split_floor: float = 1e-4
+    kappa_patch: float = 0.05
+    #: Bound on ``S``; 0.05^2 keeps each mode's |w| at the support under 5 %
+    #: of its plate RMS.
+    support_max: float = 0.0025
+    #: Sharpness of the soft minimum, in units of 1 / ``S``.
+    support_beta: float = 4000.0
+    #: Operating frequency: the mean of lambda_A and lambda_B is held within
+    #: ``freq_tol`` of ``(2 pi freq_hz)^2``.  Without it the loss lowers both
+    #: frequencies, since a softer plate moves more per volt; a motor is
+    #: designed for its frequency.  ``None`` drops the constraint.
+    freq_hz: float | None = None
+    freq_tol: float = 0.02
+    vstar: None = None
+    perf_ref: list[float] | None = None
+    coupling_ref: list[float] | None = None
+    tip_ref: list[float] | None = None
+    constraint_names: tuple[str, ...] = ("freq_split", "patch_A", "patch_B", "support", "frequency")
+
+    def __post_init__(self) -> None:
+        from .field6 import node_solidity_operator  # late: field6 imports this module
+
+        self._base = StatorFormulation(mesh=self.mesh, geometry=self.geometry)
+        self._B = node_solidity_operator(self.mesh)
+        xy = self.mesh.node_coords()
+        g = self.geometry
+        q = (xy[:, 0] <= 0.5 * g.lx + 1e-9) & (xy[:, 1] <= 0.5 * g.ly + 1e-9)
+        p = g.pad
+        tip_pad = (np.abs(xy[:, 0] - g.tip[0]) <= p) & (np.abs(xy[:, 1] - g.tip[1]) <= p)
+        on_patch = np.zeros(len(xy), bool)
+        for x0, y0, x1, y1 in (g.patch_a,) + tuple(g.patch_b):
+            on_patch |= (xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1)
+        self._quadrant = q & ~tip_pad & ~on_patch
+
+    def _charge(self, s: np.ndarray, phi: np.ndarray):
+        """``Q``, ``dQ/dphi`` and the uniformity ``u`` with ``du/dphi``."""
+        u, Q, du = self._base._patch(s, phi)
+        return Q, self._base._trace.T @ s, u, du
+
+    def _support(self, phis, xbar):
+        """Soft-min ``S``, its gradient per mode, and the hard minimum's location."""
+        nd = self.mesh.ndof_per_node
+        solidity = self._B @ xbar
+        plate = solidity >= 0.5
+        cand = np.flatnonzero(self._quadrant & (solidity >= 0.9))
+        ws = [phi[0::nd] for phi in phis]
+        msq = [float(np.mean(w[plate] ** 2)) for w in ws]
+        m = sum(w[cand] ** 2 / q for w, q in zip(ws, msq))
+        z = -self.support_beta * m
+        zmax = z.max()
+        e = np.exp(z - zmax)
+        S = -(zmax + np.log(e.sum())) / self.support_beta
+        prob = e / e.sum()
+        grads = []
+        n_plate = int(plate.sum())
+        for w, q, phi in zip(ws, msq, phis):
+            g = np.zeros_like(phi)
+            g[cand * nd] += 2.0 * prob * w[cand] / q
+            pull = float(prob @ (w[cand] ** 2)) / q**2
+            g[np.flatnonzero(plate) * nd] -= pull * 2.0 * w[plate] / n_plate
+            grads.append(g)
+        k = cand[int(np.argmin(m))]
+        worst = max(abs(w[k]) / np.sqrt(q) for w, q in zip(ws, msq))
+        return S, grads, float(worst), self.mesh.node_coords()[k]
+
+    def responses(self, modes: Sequence[TargetMode], design: DesignState) -> Responses:
+        if len(modes) != 2:
+            raise ValueError("the stator needs exactly two target modes: push, then drag")
+        base = self._base
+        n_dof = len(modes[0].phi_full)
+        n_resp = 1 + len(self.constraint_names)
+        values = np.zeros(n_resp)
+        dphi = np.zeros((n_resp, 2, n_dof))
+        dlam = np.zeros((n_resp, 2))
+        dxbar = np.zeros((n_resp, len(design.xbar)))
+        diag: dict[str, float] = {}
+
+        first = self.perf_ref is None
+        if first:
+            self.perf_ref, self.coupling_ref, self.tip_ref = [], [], []
+        perf = []
+        for s, (mode, w_patch, dof, tag) in enumerate(
+            zip(modes, base._patch_w, (base._tip_w, base._tip_tx), "AB")
+        ):
+            phi, lam = mode.phi_full, mode.value
+            Q, dQ, u, du = self._charge(w_patch, phi)
+            mtip = phi[dof]
+            P = Q * mtip / lam
+            if first:
+                self.perf_ref.append(abs(P))
+                self.coupling_ref.append(Q * Q / lam)
+                self.tip_ref.append(base._tip(phi, dof)[0])
+            # -ln|P| = -ln|Q| - ln|m| + ln(lambda)
+            values[0] -= np.log(abs(P) / self.perf_ref[s])
+            dphi[0, s] -= dQ / Q
+            dphi[0, s, dof] -= 1.0 / mtip
+            dlam[0, s] += 1.0 / lam
+            values[2 + s] = 1.0 - u - self.kappa_patch
+            dphi[2 + s, s] = -du
+            perf.append(abs(P) / self.perf_ref[s])
+            diag[f"perf_{tag}"] = perf[-1]
+            diag[f"patch_uniformity_{tag}"] = u
+            diag[f"coupling_{tag}"] = Q * Q / lam / self.coupling_ref[s]
+            diag[f"tip_{tag}"] = base._tip(phi, dof)[0] / self.tip_ref[s]
+            diag[f"band_ratio_{tag}"] = float("nan")
+            diag[f"sign_agreement_{tag}"] = float("nan")
+        diag["perf"] = perf[0] * perf[1]
+
+        la, lb = modes[0].value, modes[1].value
+        d = (lb - la) / (lb + la) - self.split_target
+        sq = d**2 + self.split_floor**2
+        values[1] = 0.5 * np.log(sq) - np.log(self.split)
+        dlam[1] = d / sq * np.array([-2.0 * lb, 2.0 * la]) / (la + lb) ** 2
+        diag["freq_split"] = float(d)
+
+        S, gS, worst, where = self._support([m.phi_full for m in modes], design.xbar)
+        values[4] = np.log(S) - np.log(self.support_max)
+        for s in range(2):
+            dphi[4, s] = gS[s] / S
+        diag["support_soft"] = S
+        diag["free_support"] = worst
+
+        lam_bar = 0.5 * (la + lb)
+        diag["mean_freq_hz"] = float(np.sqrt(lam_bar) / (2.0 * np.pi))
+        if self.freq_hz is not None:
+            from .field6 import log_band
+
+            lam_star = (2.0 * np.pi * self.freq_hz) ** 2
+            values[5], dv, e = log_band(lam_bar, lam_star, self.freq_tol)
+            dlam[5] = 0.5 * dv
+            diag["freq_error"] = float(np.sqrt(lam_bar / lam_star) - 1.0)
+        else:
+            values[5] = -1.0
+        diag["support_x"], diag["support_y"] = float(where[0]), float(where[1])
+
+        qa = base._trace @ modes[0].phi_full
+        qb = base._trace @ modes[1].phi_full
+        own = [abs(base._patch_w[0] @ qa), abs(base._patch_w[1] @ qb)]
+        diag["crosstalk_A"] = abs(base._patch_w[0] @ qb) / max(own[0], 1e-300)
+        diag["crosstalk_B"] = abs(base._patch_w[1] @ qa) / max(own[1], 1e-300)
+        nd = self.mesh.ndof_per_node
+        for mode, tag in zip(modes, "AB"):
+            w = mode.phi_full[0::nd]
+            rms = np.sqrt(float(w @ w) / len(w))
+            diag[f"support_{tag}"] = float(np.abs(mode.phi_full[base._support_w]).max() / rms)
+        diag["obj"] = float(values[0])
+        diag["volume_fraction"] = design.volume_fraction
+        return Responses(
+            names=("objective",) + self.constraint_names,
+            values=values, dphi=dphi, dlam=dlam, dxbar=dxbar, diagnostics=diag,
         )
