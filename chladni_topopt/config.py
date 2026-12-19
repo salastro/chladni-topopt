@@ -184,6 +184,9 @@ class ProblemConfig:
     #: Sparse factorization backend: "auto" picks PARDISO when ``pypardiso`` is
     #: installed and falls back to SuperLU.
     solver: Literal["auto", "superlu", "pardiso"] = "auto"
+    #: Do the eigensolver's products with M on a CUDA GPU (needs PyTorch);
+    #: the factorization and its solves stay on the CPU.
+    gpu_products: bool = False
     x0: float = 0.5
 
     def coarsen(self, factor: int = 2) -> "ProblemConfig":
@@ -263,6 +266,7 @@ class CommonParts:
     selections: list
     trackers: list
     weights: list
+    gpu_products: bool = False
 
     @property
     def unit(self) -> float:
@@ -319,6 +323,7 @@ def build_common(config: ProblemConfig, verbose: bool = True, bounds=None) -> Co
         selections=selections,
         trackers=trackers,
         weights=weights,
+        gpu_products=config.gpu_products,
     )
 
 
@@ -337,7 +342,9 @@ def build_problem(config: ProblemConfig, verbose: bool = True) -> Problem:
         material=config.material.build(),
         filter=density_filter,
         projection=projection,
-        eigen_solver=ShiftInvertEigen(n_modes=parts.n_modes, factorizer=parts.factorizer),
+        eigen_solver=ShiftInvertEigen(
+            n_modes=parts.n_modes, factorizer=parts.factorizer, gpu_products=parts.gpu_products
+        ),
         factorizer=parts.factorizer,
         formulation=config.formulation,
         selections=parts.selections,

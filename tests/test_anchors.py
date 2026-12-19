@@ -65,7 +65,9 @@ def test_gradients_match_finite_differences(resonator):
     _, responses, gradients = analysis.evaluate(phi0)
     frozen = set(resonator.driver.optimizer.frozen.tolist())
     band = [n for n in np.flatnonzero(np.abs(phi0) < 1.2 * resonator.mesh.dx) if n not in frozen]
-    step = 1e-5
+    # Free-plate eigensolves are noisy at the 1e-10 level: a 1e-5 step turns
+    # that into 1e-3 gradient error; 1e-4 keeps both truncation and noise small.
+    step = 1e-4
     scale = np.maximum(np.abs(gradients).max(axis=1), 1e-3)
     for n in np.random.default_rng(4).choice(band, 6, replace=False):
         pp, pm = phi0.copy(), phi0.copy()

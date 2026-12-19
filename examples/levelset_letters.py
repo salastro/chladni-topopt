@@ -137,7 +137,10 @@ TUNED = {
 
 def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfig]:
     (lx, ly), loops, curves, mode, holes = LETTERS[args.shape]
-    if args.plate is not None and (args.plate == "sideways") != (lx > ly):
+    # Options added later are read with their defaults, so settings built by
+    # hand (as in the tests) without them still work.
+    plate = getattr(args, "plate", None)
+    if plate is not None and (plate == "sideways") != (lx > ly):
         # Turn the plate (and its hole grid) the other way round.
         lx, ly, holes = ly, lx, holes[::-1]
     if callable(curves):
@@ -171,13 +174,16 @@ def build_config(args: argparse.Namespace) -> tuple[ProblemConfig, LevelSetConfi
             SignedPatternFormulation(vstar=args.vstar)
             if args.loss == "signed"
             else ConstraintFormulation(
-                eps=args.eps,
-                tau=ConstraintFormulation.tau if args.tau is None else args.tau,
+                eps=getattr(args, "eps", ConstraintFormulation.eps),
+                tau=ConstraintFormulation.tau if getattr(args, "tau", None) is None else args.tau,
                 vstar=args.vstar,
             )
         ),
-        optimizer=OptimizerConfig(max_iterations=args.iterations, tol=args.tol),
+        optimizer=OptimizerConfig(
+            max_iterations=args.iterations, tol=getattr(args, "tol", OptimizerConfig.tol)
+        ),
         solver=args.solver,
+        gpu_products=getattr(args, "gpu", False),
         **extra,
     )
     levelset = LevelSetConfig(
@@ -305,6 +311,10 @@ def main() -> None:
         help="cap on the solid fraction of the mesh (default: no cap)",
     )
     parser.add_argument("--solver", choices=["auto", "superlu", "pardiso"], default="auto")
+    parser.add_argument(
+        "--gpu", action="store_true",
+        help="do the eigensolver's products with M on a CUDA GPU (PyTorch); solves stay on the CPU",
+    )
     parser.add_argument("--outdir", type=Path, default=None)
     parser.add_argument(
         "--checkpoint",
@@ -375,6 +385,7 @@ def main() -> None:
         loops,
         mode.frequency,
         target_curves=curves,
+        selection=mode.selection,
         **DESIGN_STYLES["levelset"],
     )
     fig.savefig(outdir / "design.png", facecolor=fig.get_facecolor(), **save)

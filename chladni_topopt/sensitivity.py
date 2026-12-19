@@ -40,6 +40,25 @@ from .material import MaterialInterpolation
 from .state import DesignState, Responses, TargetMode
 
 
+def _bordered_csc(data, indices, indptr, border) -> sp.csc_matrix:
+    """``[[A, b], [b^T, 0]]`` in CSC with every border entry and the corner stored.
+
+    ``A`` is given by its sorted CSC arrays.  Storing the border densely
+    (zeros included) keeps the pattern identical from one iteration to the
+    next, so a direct solver can reuse its symbolic analysis.
+    """
+    n = len(indptr) - 1
+    ends = indptr[1:]
+    # Row n goes at the end of each of A's columns; then a last, dense column.
+    new_indices = np.concatenate([np.insert(indices, ends, n), np.arange(n + 1)])
+    new_data = np.concatenate([np.insert(data, ends, border), border, [0.0]])
+    col_ptr = indptr + np.arange(n + 1)
+    new_indptr = np.concatenate([col_ptr, [col_ptr[-1] + n + 1]])
+    out = sp.csc_matrix((new_data, new_indices, new_indptr), shape=(n + 1, n + 1))
+    out.has_sorted_indices = True
+    return out
+
+
 @runtime_checkable
 class SensitivityAnalysis(Protocol):
     """Maps response partials to gradients with respect to design variables."""
@@ -70,15 +89,19 @@ class AdjointEigenvectorSensitivity:
     def _bordered(
         self, k: sp.spmatrix, m: sp.spmatrix, lam: float, phi_red: np.ndarray
     ):
-        m_phi = np.asarray(m @ phi_red).reshape(-1, 1)
-        border = sp.csc_matrix(m_phi)
-        matrix = sp.bmat(
-            [
-                [(k - lam * m).tocsc(), border],
-                [border.T, sp.csc_matrix((1, 1))],
-            ],
-            format="csc",
-        )
+        m_phi = np.asarray(m @ phi_red).ravel()
+        k, m = sp.csc_matrix(k), sp.csc_matrix(m)
+        if np.array_equal(k.indptr, m.indptr) and np.array_equal(k.indices, m.indices):
+            matrix = _bordered_csc(k.data - lam * m.data, k.indices, k.indptr, m_phi)
+        else:
+            border = sp.csc_matrix(m_phi.reshape(-1, 1))
+            matrix = sp.bmat(
+                [
+                    [(k - lam * m).tocsc(), border],
+                    [border.T, sp.csc_matrix((1, 1))],
+                ],
+                format="csc",
+            )
         # Symmetric but indefinite: it is a saddle-point system, and K - lam M
         # already has negative eigenvalues below the target mode.
         return self.factorizer.factorize(matrix, definite=False)

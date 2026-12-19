@@ -1,10 +1,13 @@
 # Chladni-pattern topology optimization
 
-> **About the added work.** Fixes and tuned settings are added for the level-set method (a stopping-rule fix,
-> parity side signs and mirror symmetry for the T, resumable runs, `--tuned` presets for D, U and the symmetric T).
-> What did and did not work is also recorded (the cursive and block "Hi" do not). See
-> [`docs/WHAT_WAS_DONE.md`](docs/WHAT_WAS_DONE.md) and [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md).
-> The sections below are the original README; a few of its statements are marked superseded.
+> **Current state.** The level-set method now uses its own pattern loss
+> ([Loss](#loss)) and makes all four letters of the paper, D, T, U and S, at
+> 96-100% traced at full resolution ([Results](#results-for-the-paper)). The T
+> needs parity side signs. Rahma's additions (stopping rule, parity signs,
+> mirror symmetry, resumable runs, `--tuned` presets) and what did and did not
+> work are recorded in [`docs/WHAT_WAS_DONE.md`](docs/WHAT_WAS_DONE.md) and
+> [`docs/MEASUREMENTS.md`](docs/MEASUREMENTS.md). Older sections that describe
+> superseded results say so.
 
 
 [![tests](https://github.com/salastro/chladni-topopt/actions/workflows/tests.yml/badge.svg)](https://github.com/salastro/chladni-topopt/actions/workflows/tests.yml)
@@ -29,6 +32,8 @@ python examples/open_curve.py --shape u    # an open U hanging from the top edge
 python examples/open_curve.py --shape s    # an open S running edge to edge
 python examples/sweep_modes.py --shape s   # try every carrier mode, ranked
 python examples/levelset_letters.py --shape d --quick   # level-set method (Wang 2003)
+python examples/levelset_letters.py --shape u_paper --mode 10 --live-edge --domain-margin 0 --tol 1e-4 --iterations 800
+                                            # the paper's level-set U (full mesh)
 python -m pytest tests/                     # verification suite
 ```
 
@@ -46,18 +51,22 @@ package (`OptimizerConfig(method="mma")`), but it does worse on this problem.
 
 ## Results at a glance
 
-Each figure shows the design, the target (dashed) against the actual nodal
-line, and the mode shape. Every run writes more figures under `results/`. That
-folder isn't tracked, so rerun the examples to regenerate it.
+The paper's designs, full mesh. Each row is one letter: the target's band `L`
+and surround `L̃`, then the layout and mode shape for material distribution
+(MD, the method of Xue et al., aluminium and epoxy) and for boundary design
+(BD, the level-set method, holes in aluminium). Clamps are outlined at the
+corners; in the BD panels grey is a hole. The commands for the BD runs are in
+[Results for the paper](#results-for-the-paper).
 
-| Density method (the paper's) | Level-set method (Wang 2003) |
-|---|---|
-| ![D, mode 5](docs/figures/density_D_mode5.png) | ![D, mode 5](docs/figures/levelset_D_mode5.png) |
-| Letter D on mode 5, aluminium/epoxy | Letter D on mode 5, holes in aluminium |
-| ![U, open, mode 6](docs/figures/density_U_open_mode6.png) | ![T, mode 9](docs/figures/levelset_T_mode9.png) |
-| Open U hanging from the top edge, mode 6 | The paper's T stroke on mode 9 |
-| ![S, open, mode 13](docs/figures/density_S_open_mode13.png) | ![U, mode 7](docs/figures/levelset_U_mode7.png) |
-| Open S edge to edge, mode 13 | The paper's U on mode 7, which fails at full resolution |
+![D, T, U and S by both methods](docs/figures/paper_letters.png)
+
+| | D | T | U | S |
+|---|---|---|---|---|
+| MD traced / mean gap | 99% / 14 mm | 98% / 11 mm | 99% / 15 mm | 100% / 7 mm |
+| BD traced / mean gap | 96% / 11 mm | 100% / 15 mm | 100% / 12 mm | 100% / 11 mm |
+
+Every run writes more figures under `results/`. That folder isn't tracked, so
+rerun the examples to regenerate it.
 
 ## Seeing the result
 
@@ -65,7 +74,7 @@ A run writes `results/case1/`:
 
 | file | what it is |
 |---|---|
-| `design.png` | material layout, target vs. actual pattern, mode shape + nodal lines |
+| `design.png` | material layout, the band `L` and surround `L̃` of the target, mode shape + nodal lines |
 | `history.png` | objective and constraint indicators, volume fraction, frequency evolution |
 | `selection.png` | the controlled areas, i.e. Fig. 2(b) |
 | `design.npz` | design fields, the final mode, and the target curves |
@@ -382,8 +391,53 @@ and doesn't claim.
 
 ## Performance
 
-**A GPU (or JAX) wouldn't make this faster.** Profiling one iteration on the
-paper mesh (35 211 free DOFs) shows where the time goes:
+**Where things stand (December 2026).** On the paper mesh the level-set D
+takes 0.4-0.8 s per iteration (it was 1.56 s), and the 800-iteration run takes
+7-11 minutes instead of about 21. The end design is the same: 95.8-96.2 %
+traced, 10.4-10.8 mm gap, 5 holes, 648-650 Hz, against the paper run's
+95.8 %, 10.7 mm, 5 holes, 649 Hz. The spread in time comes from the laptop's
+load and clock, not the code. What changed:
+
+| Change | Where | Effect |
+|---|---|---|
+| PARDISO's symbolic analysis done once per sparsity pattern; only the numeric phase repeats | `linalg.py` | factorization 135 → 22 ms, twice per iteration |
+| The thread limit now reaches an OpenBLAS that hides its name (Nix's `libblas.so.3`), with MKL's own thread count pinned first | `linalg.py` | ARPACK's own work 7× cheaper |
+| ARPACK `tol` 0 → 1e-10 | `eigen.py` | about half the solves, same residuals (~1e-11) |
+| Assembly as one sparse product on a precomputed pattern | `assembly.py` | 70 → ~10 ms for K and M |
+| Bordered adjoint matrix on that fixed pattern | `sensitivity.py` | its analysis is reused too |
+| `--gpu`: ARPACK's products with M on a CUDA GPU (PyTorch), solves stay on the CPU | `gpu.py` | 450 → 391 ms per iteration on the paper mesh (about 1.15×) |
+
+**For quick exploration**, cheaper settings give nearly the same designs:
+
+```
+python examples/levelset_letters.py --shape d --quick --tol 1e-3 \
+    --set ls.step=0.024 --set ls.step_decay=0.98 [--live-edge --domain-margin 0]
+```
+
+On the D this converges in 110 iterations and about 12 s (about 100× the
+paper run), with 95-96 % traced and a 13.6 mm gap. The carrier frequency moves
+to 683-693 Hz. On the U it is about 20-30×. It keeps 100 % traced, but the
+gap grows from 12 to 21 mm and it ends with 9 holes instead of 19. Use it for
+sweeps, and the paper mesh for final runs. Runs are in
+`results/speedup_check/`.
+
+**1000× is out of reach.** `docs/SPEED.md` gives the measurements and lower
+bounds. At the paper's 800 iterations, 1000× leaves 1.56 ms per iteration.
+Just writing and reading K and M once takes 3 ms on this machine, and an
+unpreconditioned Krylov method would need about 20,000 products, because the
+target mode's relative gap is 1.8e-8. Multigrid (pyamg, smoothed aggregation
+with LOBPCG) measured 8× slower than the current solver, and randomized
+methods, Combined Approximations and Krylov recycling don't beat it either.
+On the quick mesh about half of each iteration is PARDISO solves, which are
+already compiled MKL code, so a C++ rewrite would give at most 2× and
+realistically about 1.5×.
+
+**GPUs: only for the products with M.** Sparse triangular solves are 2-6×
+slower on the GTX 1650 Ti than PARDISO on the CPU (their dependencies are
+sequential), but products with M are 4-6× faster even counting the copy each
+way. Hence `--gpu`. The rest of this section is the earlier analysis of a full
+GPU or JAX port. Profiling one iteration on the paper mesh (35 211 free DOFs)
+shows where the time goes:
 
 | stage | share |
 |---|---|
@@ -403,8 +457,9 @@ adjoint. A GPU starts to pay off at millions of DOFs with matrix-free
 multigrid, on a datacenter card with full-rate FP64, which is a different
 problem.
 
-**The CPU is where the speedups are.** `examples/benchmark_solvers.py` times
-real AdamW iterations stage by stage. Paper mesh, idle i7-10750H (6 cores, 12
+**The CPU is where the speedups are.** Earlier measurements, before the
+changes above: `examples/benchmark_solvers.py` times real AdamW iterations
+stage by stage. Paper mesh, idle i7-10750H (6 cores, 12
 threads), seconds per iteration:
 
 | configuration | eigen | adjoint | per iteration | speedup |
@@ -572,9 +627,71 @@ zero contour (Eq. 43).
 A level set can't open a hole where there isn't one, so every run starts from
 a perforated plate (`levelset/initial.py`, Wang §8).
 
-### Results: D, T, U
+### Loss
 
-The targets come from Xue et al. The D is Case 1's outline on the upright
+The level-set runs use their own loss (`--loss signed`, the default,
+`SignedPatternFormulation` in `formulations.py`). With `L` the band, `L̃` the
+surround, `s_i = ±1` a sign for each surround node and `p` the boundary length:
+
+```
+min  𝓛 = r/r₀ + β p/p₀,         r = Avg(L, φ) / Avg(L̃, φ)
+s.t. 1 − c ≤ δ,                 c = (Σ_{L̃} sᵢφᵢ)² / (Σ_{L̃} |φᵢ|)²
+     η/η₀ ≥ η_min,              η = Σ_{L∪L̃} φᵢ² / Σ φᵢ²
+```
+
+The subscript 0 marks the initial design. Defaults: `δ = 0.05` (`kappa` in the
+code), `η_min = 0.5`, `β = 0.2`. `r`, `c` and `η` don't change if the mode is
+scaled or its sign flipped.
+
+- **`r`** compares the band with the surround of the same mode, so quieting
+  both together gains nothing. Eq. (15) compares with the initial design
+  instead, and on a plate with holes it can be met by quieting the whole
+  neighbourhood of the target; with it (`--loss paper`, no volume cap) the
+  full-mesh D traced 13%.
+- **`c`** is 1 exactly when every surround node has the sign `sᵢ` (Hölder), so
+  the mode must change sign across the target. Without it the quick U traced
+  90% instead of 100%; the D didn't need it.
+- **`η`** stops a mode meeting `r` and `c` with almost no amplitude near the
+  target.
+
+**Side signs.** `--side-mode nearest` (default) takes `sᵢ` from the side of
+the nearest part of the target. `--side-mode parity` continues each open end
+of the target to the plate edge and two-colours the regions it cuts the plate
+into. For closed curves and simple open strokes the two agree; for the T only
+parity accepts a crossing, the only form a T can take as a nodal pattern.
+
+Settings: `--set loss.kappa=…`, `--set loss.eta_min=…` (0 turns `η` off,
+`kappa=2` turns `c` off), `--perimeter-weight`. `--loss paper` runs Eq. (15)
+on the level set, with `--eps`, `--tau` and `--vstar`.
+
+### Results for the paper
+
+Full mesh, one run per letter, the paper's targets (`u_paper` and `s_norm` are
+the U and S used there):
+
+| Letter | Mode | Traced | Mean gap | Iterations | Command (all with `examples/levelset_letters.py`) |
+|---|---|---|---|---|---|
+| D | 5 | 96% | 11 mm | 800 (limit) | `--shape d --live-edge --domain-margin 0 --tol 1e-4 --iterations 800` |
+| T | 7 | 100% | 15 mm | 600 (limit) | `--shape t --mode 7 --side-mode parity --set ls.perimeter_weight=0 --set ls.hole_radius=0.45 --set ls.smooth_length=0.04 --set ls.step_min=0.001` |
+| U | 10 | 100% | 12 mm | 274 | `--shape u_paper --mode 10 --live-edge --domain-margin 0 --tol 1e-4 --iterations 800` |
+| S | 9 | 100% | 11 mm | 305 | `--shape s_norm --mode 9 --live-edge --domain-margin 0 --tol 1e-4 --iterations 800` |
+
+- **The T used other settings.** Its run keeps the default 0.3 m void margin
+  (the outline can grow), no perimeter penalty, larger starting holes, less
+  smoothing and a smaller final step. On mode 9, with parity signs and the
+  void margin but otherwise default settings except the smaller final step, it
+  traced 100% with a 7.8 mm gap and converged. With nearest-side signs and the
+  other letters' settings it traced 38%; on the quick mesh, parity signs alone
+  took it to 87%.
+- **The D, U and S runs predate the stopping-rule fix,** which is now on by
+  default, so a rerun may stop at a different iteration.
+- **The density baselines** use Eq. (15) with MMA, aluminium/epoxy and a 0.55
+  volume cap: D 99%, T 98%, U 99%, S 100% traced. With this loss instead of
+  Eq. (15) the density method also improved on the quick U (99% against 94%).
+
+### Earlier results with Eq. (15)
+
+*(Superseded by the two sections above.)* The targets come from Xue et al. The D is Case 1's outline on the upright
 plate. The T and U are Case 2's strokes on the sideways plate, which I read
 off their Fig. 8(a) (`examples/shapes.liang_t_stroke` and `liang_u_stroke`).
 
@@ -734,8 +851,16 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
   (symmetric positive definite) and on the bordered adjoint matrix (symmetric
   indefinite, zero corner), for one and several right-hand sides. 8
   warm-started modes match 12 cold ones to 1e-8, and the OpenBLAS thread limit
-  applies inside its scope and is undone after. The finite-difference adjoint
-  checks in `test_sensitivity.py` also run once per installed backend.
+  applies inside its scope and is undone after. A PARDISO refactorization that
+  reuses the symbolic analysis gives the new matrix's solution, and a
+  factorization it replaced refuses to solve. The cached upper triangle and
+  the fixed-pattern bordered matrix match the direct constructions exactly.
+  The finite-difference adjoint checks in `test_sensitivity.py` also run once
+  per installed backend.
+- `test_element.py` also checks that the precomputed-pattern assembly equals
+  a plain sum of the element triplets.
+- `test_gpu.py` (skipped without a CUDA GPU) checks that the GPU product with
+  M and the eigensolve that uses it match the CPU.
 - `test_modularity.py` asserts the protocol claim. Every component satisfies
   its protocol, a filter and an optimizer defined outside the package drop
   straight in, and the chain rule stays correct through a swapped filter
@@ -743,6 +868,12 @@ uniform design to within 1% (227.2 Hz computed, 225.01 Hz reported).
 - `test_driver.py` covers the convergence window, the feasibility gate, the
   rule that a run may only stop at `β = β_max`, and a short end-to-end
   optimization.
+- `test_signed_pattern.py` checks the loss of [Loss](#loss): its gradients
+  against finite differences (density and level-set chains), scale and sign
+  invariance, `c = 1` for a line exactly on the target, and that a mode
+  escaping the zone breaks the `η` constraint. `test_parity_sign.py`, `test_side_conflict.py`,
+  `test_complete_surround.py`, `test_extension_slots.py`, `test_symmetric.py`,
+  `test_convergence_patience.py` and `test_resume.py` cover Rahma's options.
 - `test_levelset.py` covers the level-set pieces. It checks the Heaviside and
   its derivative, the transpose of the nodal-to-element map, the
   reinitialiser, and the upwind step moving a circle at the right speed. It
