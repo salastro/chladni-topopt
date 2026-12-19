@@ -14,3 +14,4 @@ results/
 *.swp
 .DS_Store
 tune_scratch/
+logs/

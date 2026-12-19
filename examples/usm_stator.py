@@ -86,7 +86,7 @@ def build(args):
         config = config.coarsen(factor)
     formulation = StatorFormulation(
         mesh=config.mesh.build(), geometry=geom, split=args.split,
-        kappa_patch=args.kappa_patch,
+        kappa_patch=args.kappa_patch, support_weight=args.support_weight,
     )
     config = replace(config, formulation=formulation)
     levelset = LevelSetConfig(
@@ -226,6 +226,8 @@ def main() -> None:
     parser.add_argument("--holes", type=int, nargs=2, default=(5, 4))
     parser.add_argument("--split", type=float, default=0.005, help="allowed |f_B - f_A| / f")
     parser.add_argument("--kappa-patch", type=float, default=0.05)
+    parser.add_argument("--support-weight", type=float, default=0.0,
+                        help="weight of the support motion of both modes in the objective")
     parser.add_argument("--perimeter-weight", type=float, default=0.2)
     parser.add_argument("--live-edge", action="store_true", help="let the outline move inward too")
     parser.add_argument("--no-protect", action="store_true", help="let holes cross the target lines")

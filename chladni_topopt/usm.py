@@ -219,6 +219,13 @@ class StatorFormulation:
     )
     tip_ref: list[float] | None = None
     coupling_ref: list[float] | None = None
+    #: Weight of the support motion of each mode, ``a_s / a_s0``, added to the
+    #: objective; 0 leaves the paper's loss unchanged.  ``a_s`` is the anchor
+    #: motion of :class:`.anchors.AnchorFormulation` over the support pads:
+    #: mean ``w^2 + lever^2 |theta|^2`` there over the plate's mean ``w^2``.
+    support_weight: float = 0.0
+    lever: float = 0.2
+    support_ref: list[float] | None = None
 
     constraint_names: tuple[str, ...] = (
         "sign_A", "zone_A", "sign_B", "zone_B", "freq_split",
@@ -236,6 +243,11 @@ class StatorFormulation:
         self._support_w = np.array(
             [_nearest_node(self.mesh, p) * nd for p in self.geometry.supports]
         )
+        xy = self.mesh.node_coords()
+        p = self.geometry.pad
+        self._support_nodes = np.flatnonzero(np.any(
+            [(np.abs(xy[:, 0] - sx) <= p) & (np.abs(xy[:, 1] - sy) <= p)
+             for sx, sy in self.geometry.supports], axis=0))
 
     # -- pieces --------------------------------------------------------
 
@@ -260,6 +272,22 @@ class StatorFormulation:
         g[0::nd] = -t / msq * 2.0 * w / len(w)
         g[dof] += 2.0 * phi[dof] / msq
         return t, g
+
+    def _support(self, phi: np.ndarray) -> tuple[float, np.ndarray]:
+        """Support motion ``a_s`` and its gradient."""
+        nd = self.mesh.ndof_per_node
+        w = phi[0::nd]
+        msq = float(w @ w) / len(w)
+        n = self._support_nodes
+        ww, tx, ty = phi[n * nd], phi[n * nd + 1], phi[n * nd + 2]
+        num = (float(ww @ ww) + self.lever**2 * float(tx @ tx + ty @ ty)) / len(n)
+        a = num / msq
+        g = np.zeros_like(phi)
+        g[0::nd] = -a / msq * 2.0 * w / len(w)
+        g[n * nd] += 2.0 * ww / len(n) / msq
+        g[n * nd + 1] += 2.0 * self.lever**2 * tx / len(n) / msq
+        g[n * nd + 2] += 2.0 * self.lever**2 * ty / len(n) / msq
+        return a, g
 
     # -- the formulation -----------------------------------------------
 
@@ -327,6 +355,16 @@ class StatorFormulation:
             values[8 + s] = self.tip_min - t / self.tip_ref[s]
             dphi[8 + s, s] = -g / self.tip_ref[s]
             diag[f"tip_{tag}"] = t / self.tip_ref[s]
+
+        # Support stillness in the objective.
+        if self.support_weight > 0.0:
+            if self.support_ref is None:
+                self.support_ref = [self._support(m.phi_full)[0] for m in modes]
+            for s, (mode, tag) in enumerate(zip(modes, "AB")):
+                a, g = self._support(mode.phi_full)
+                values[0] += self.support_weight * a / self.support_ref[s]
+                dphi[0, s] += self.support_weight * g / self.support_ref[s]
+                diag[f"support_motion_{tag}"] = a / self.support_ref[s]
 
         # Support motion: |w| at the four support points over the plate's RMS.
         nd = self.mesh.ndof_per_node
