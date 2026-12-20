@@ -37,7 +37,9 @@ def rows():
     trim = json.loads((ROOT / "results/usm_perf2_full/trim.json").read_text())["best"]["params"]
     d = np.load(ROOT / "results/usm_perf2_full/design.npz")
     ours = (d["xbar"] >= 0.5).astype(float) * b.design_params(trim)
-    return plain, [("hand-tuned notches", hand), ("optimized, cut and trimmed", ours)]
+    simp = (np.load(ROOT / "results/usm_simp_full/design.npz")["xbar"] >= 0.5).astype(float)
+    return plain, [("hand-tuned notches", hand), ("density-based (SIMP), cut", simp),
+                   ("level set (ours), cut and trimmed", ours)]
 
 
 def main(out):
@@ -46,14 +48,14 @@ def main(out):
     xs = np.linspace(0, b.LX, b.NX + 1)
     ys = np.linspace(0, b.LY, b.NY + 1)
     plt.rcParams.update({"font.size": 7, "font.family": "serif"})
-    fig, axes = plt.subplots(2, 3, figsize=(7.16, 3.75), constrained_layout=True)
+    fig, axes = plt.subplots(3, 3, figsize=(7.16, 5.5), constrained_layout=True)
     for row, (name, x) in zip(axes, designs):
         r, modes = b.evaluate(x, return_modes=True)
         sup, sxy = b._support_from(x, modes)
         score = r["A"]["P"] * r["B"]["P"] / (plain["A"]["P"] * plain["B"]["P"])
         img = x.reshape(b.NX, b.NY).T
         row[0].imshow(img, origin="lower", extent=(0, b.LX, 0, b.LY), cmap="Greys", vmin=0, vmax=1)
-        row[0].set_title(f"{name}\nsplit {r['split_percent']:+.2f}%, ellipse area x{score:.2f}")
+        row[0].set_title(f"{name}\nplate model: split {r['split_percent']:+.2f}%, area x{score:.1f}")
         sx, sy = sxy
         pts = np.array([[sx, sy], [b.LX - sx, sy], [sx, b.LY - sy], [b.LX - sx, b.LY - sy]])
         for ax, phi, tag, label in zip(row[1:], modes, "AB", ("push A", "drag B")):
@@ -65,7 +67,7 @@ def main(out):
             for line in nodal_lines(mesh, phi, b._ctx["dofs"], solid=x):
                 ax.plot(line[:, 0], line[:, 1], "k-", lw=0.9)
             rel = r[tag]["P"] / plain[tag]["P"]
-            ax.set_title(f"{label}: {r[tag]['freq_hz']:.1f} Hz, tip motion x{rel:.2f}")
+            ax.set_title(f"{label}: {r[tag]['freq_hz']:.1f} Hz")
         for ax in row:
             ax.plot(*pts.T, "s", color="tab:green", ms=3.5, mec="k", mew=0.4)
             ax.plot(*geom.tip, "*", color="red", ms=6, mec="k", mew=0.4)
