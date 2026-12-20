@@ -153,6 +153,8 @@ def build(args):
         step_min=getattr(args, "step_min", None) or LevelSetConfig.step_min,
         width=getattr(args, "width", None) or LevelSetConfig.width,
         step=getattr(args, "step", None) or LevelSetConfig.step,
+        hole_radius=getattr(args, "hole_radius", None) or LevelSetConfig.hole_radius,
+        smooth_length=getattr(args, "smooth_length", None) or LevelSetConfig.smooth_length,
     )
     return geom, config, levelset
 
@@ -301,6 +303,10 @@ def main() -> None:
                         help="stiffness exponent of the ersatz void: E ~ xbar^power, mass linear")
     parser.add_argument("--step-min", type=float, default=None,
                         help="floor of the level-set boundary move, metres (default 0.002)")
+    parser.add_argument("--hole-radius", type=float, default=None,
+                        help="initial hole radius as a fraction of the hole spacing (default 0.35)")
+    parser.add_argument("--smooth-length", type=float, default=None,
+                        help="length over which the boundary speed is smoothed, m (default 0.057)")
     parser.add_argument("--width", type=float, default=None,
                         help="Heaviside half-width in metres (default: the paper's 0.08)")
     parser.add_argument("--step", type=float, default=None,
@@ -360,6 +366,15 @@ def main() -> None:
         "final": after,
         "scale": args.scale,
     }
+    inner = problem.analysis.formulation
+    inner = getattr(inner, "inner", inner)
+    if getattr(inner, "perf_ref", None):
+        # Absolute tip motion per volt (P_A, P_B), comparable across runs with
+        # different starting designs; "perf" diagnostics are relative to the start.
+        d = records[-1].diagnostics
+        summary["perf_abs"] = {"A": d["perf_A"] * inner.perf_ref[0],
+                               "B": d["perf_B"] * inner.perf_ref[1]}
+        summary["perf_abs"]["area"] = summary["perf_abs"]["A"] * summary["perf_abs"]["B"]
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     np.savez_compressed(outdir / "design.npz", phi=result.x, xbar=result.state.design.xbar,
                         phi_a=result.state.modes[0].phi_full, phi_b=result.state.modes[1].phi_full)

@@ -85,8 +85,17 @@ def main():
 
     plain3 = json.loads((ROOT / "results/usm_3d_nz2_pzt_all.json").read_text())["plain"]
 
+    # Modes A and B are identified by MAC against the design's OWN plate-model
+    # modes when the run saved them (phi_a, phi_b); matching against another
+    # design's modes picks the wrong modes for designs far from it.
+    if "phi_a" in d and "phi_b" in d:
+        own = [ph[0::3].reshape(2 * t.QX + 1, 2 * t.QY + 1)[:t.QX + 1, :t.QY + 1]
+               for ph in (d["phi_a"], d["phi_b"])]
+    else:
+        own = None
+
     def run3d(x, label):
-        o = t.evaluate(label, x, 2, True, 0.05, t.refs_2d(x)[0])
+        o = t.evaluate(label, x, 2, True, 0.05, own if own is not None else t.refs_2d(x)[0])
         o["area_rel"] = o["score"] / plain3["score"]
         o["stress_rel"] = o["stress_score"] / plain3["stress_score"]
         return o
