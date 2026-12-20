@@ -95,7 +95,15 @@ class ShiftInvertEigen:
     def solve(self, k: sp.spmatrix, m: sp.spmatrix, dofs: DofSet) -> EigenSolution:
         shifted = k if self.sigma == 0.0 else k - self.sigma * m
         # K - sigma M stays positive definite for any shift at or below zero.
-        fact = self.factorizer.factorize(shifted, definite=self.sigma <= 0.0)
+        # In near-void density designs rounding can break that, and a
+        # positive-definite factorisation then fails; retry as symmetric
+        # indefinite, which is slower but exact.
+        try:
+            fact = self.factorizer.factorize(shifted, definite=self.sigma <= 0.0)
+        except Exception:  # noqa: BLE001  (pypardiso raises its own error type)
+            if self.sigma > 0.0:
+                raise
+            fact = self.factorizer.factorize(shifted, definite=False)
         opinv = LinearOperator(k.shape, matvec=fact.solve, dtype=float)
 
         v0 = None
