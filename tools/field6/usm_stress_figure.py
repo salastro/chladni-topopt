@@ -81,7 +81,9 @@ def main(out):
     ours = ds["ours_untrimmed"] * t.base.design_params({"xc": 0.3, "hw": 0.08, "b": 0.02})
     simp = (np.load(ROOT / "results/usm_simp_full/design.npz")["xbar"] >= 0.5).astype(float)
     plain = stress_field(ds["plain"], t.refs_2d(ds["plain"])[0])
-    designs = [("hand notches", notch), ("density-based", simp), ("level set (ours)", ours)]
+    slits = (np.load(ROOT / "results/usm_param_baseline/best.npz")["xbar"] >= 0.5).astype(float)
+    designs = [("hand notches", notch), ("parametric slits", slits),
+               ("density-based", simp), ("level set (ours)", ours)]
     fields = [(name, stress_field(x, t.refs_2d(x)[0])) for name, x in designs]
 
     cmap = LinearSegmentedColormap.from_list(
@@ -89,7 +91,7 @@ def main(out):
     cmap.set_bad("#cfcec9")  # holes
     vmax = 3.0
     plt.rcParams.update({"font.size": 7, "font.family": "serif"})
-    fig, axes = plt.subplots(2, 3, figsize=(7.16, 3.55), constrained_layout=True)
+    fig, axes = plt.subplots(2, 4, figsize=(7.16, 3.05), constrained_layout=True)
     for col, (name, f) in enumerate(fields):
         for row, (cls, label) in enumerate((("A", "push A"), ("B", "drag B"))):
             q, pooled = f[cls]
@@ -100,12 +102,12 @@ def main(out):
                            vmin=0, vmax=vmax, interpolation="nearest")
             # same statistic as the stress-limited output in Table I
             peak = pooled / ref
-            ax.set_title(f"{name}, {label}: peak {peak:.1f}" if row == 0
+            ax.set_title(f"{name}\n{label}: peak {peak:.1f}" if row == 0
                          else f"{label}: peak {peak:.1f}")
             ax.set_xticks([0, 1.2, 2.4])
             ax.set_yticks([0, 1, 2])
             ax.plot(1.2, 1.0, "*", color="#eb6834", ms=6, mec="k", mew=0.4)
-    cb = fig.colorbar(im, ax=axes, shrink=0.85, extend="max")
+    cb = fig.colorbar(im, ax=axes, shrink=0.9, extend="max")
     cb.set_label("von Mises stress per unit tip motion\n(1 = plain plate's peak)")
     fig.savefig(out)
     print("wrote", out)
