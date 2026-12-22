@@ -37,10 +37,9 @@ def rows():
     trim = json.loads((ROOT / "results/usm_perf2_full/trim.json").read_text())["best"]["params"]
     d = np.load(ROOT / "results/usm_perf2_full/design.npz")
     ours = (d["xbar"] >= 0.5).astype(float) * b.design_params(trim)
-    simp = (np.load(ROOT / "results/usm_simp_full/design.npz")["xbar"] >= 0.5).astype(float)
     slits = (np.load(ROOT / "results/usm_param_baseline/best.npz")["xbar"] >= 0.5).astype(float)
-    return plain, [("hand notches", hand), ("parametric slits", slits),
-                   ("density-based", simp), ("level set (ours)", ours)]
+    return plain, [("hand-tuned notches", hand), ("parametric slits", slits),
+                   ("level set (ours), cut and trimmed", ours)]
 
 
 def main(out):
@@ -48,10 +47,10 @@ def main(out):
     mesh, geom = b._ctx["mesh"], b._ctx["geom"]
     xs = np.linspace(0, b.LX, b.NX + 1)
     ys = np.linspace(0, b.LY, b.NY + 1)
-    plt.rcParams.update({"font.size": 6.2, "font.family": "serif"})
-    # two designs per row, each as design | push | drag
-    fig, axes = plt.subplots(2, 6, figsize=(7.3, 2.75), constrained_layout=True)
-    groups = [axes[0, :3], axes[0, 3:], axes[1, :3], axes[1, 3:]]
+    plt.rcParams.update({"font.size": 7, "font.family": "serif"})
+    # one design per row: design | push | drag
+    fig, axes = plt.subplots(3, 3, figsize=(7.16, 5.3), constrained_layout=True)
+    groups = list(axes)
     for row, (name, x) in zip(groups, designs):
         r, modes = b.evaluate(x, return_modes=True)
         sup, sxy = b._support_from(x, modes)
@@ -70,15 +69,15 @@ def main(out):
             for line in nodal_lines(mesh, phi, b._ctx["dofs"], solid=x):
                 ax.plot(line[:, 0], line[:, 1], "k-", lw=0.9)
             rel = r[tag]["P"] / plain[tag]["P"]
-            ax.set_title(f"{label}\n{r[tag]['freq_hz']:.1f} Hz")
+            ax.set_title(f"{label}: {r[tag]['freq_hz']:.1f} Hz")
         for ax in row:
             ax.plot(*pts.T, "s", color="tab:green", ms=3.5, mec="k", mew=0.4)
             ax.plot(*geom.tip, "*", color="red", ms=6, mec="k", mew=0.4)
             ax.set_aspect("equal")
             ax.set_xlim(0, b.LX)
             ax.set_ylim(0, b.LY)
-            ax.set_xticks([0, 2.4])
-            ax.set_yticks([0, 2])
+            ax.set_xticks([0, 1.2, 2.4])
+            ax.set_yticks([0, 1, 2])
     fig.savefig(out)
     print(f"wrote {out}")
 

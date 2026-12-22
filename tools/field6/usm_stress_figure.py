@@ -79,11 +79,9 @@ def main(out):
     perf = json.loads((ROOT / "results/usm_slot_baseline/perf.json").read_text())["best"]["params"]
     notch = t.base.design_params(dict(perf, b=0.36))
     ours = ds["ours_untrimmed"] * t.base.design_params({"xc": 0.3, "hw": 0.08, "b": 0.02})
-    simp = (np.load(ROOT / "results/usm_simp_full/design.npz")["xbar"] >= 0.5).astype(float)
     plain = stress_field(ds["plain"], t.refs_2d(ds["plain"])[0])
     slits = (np.load(ROOT / "results/usm_param_baseline/best.npz")["xbar"] >= 0.5).astype(float)
-    designs = [("hand notches", notch), ("parametric slits", slits),
-               ("density-based", simp), ("level set (ours)", ours)]
+    designs = [("hand notches", notch), ("parametric slits", slits), ("level set (ours)", ours)]
     fields = [(name, stress_field(x, t.refs_2d(x)[0])) for name, x in designs]
 
     cmap = LinearSegmentedColormap.from_list(
@@ -91,7 +89,7 @@ def main(out):
     cmap.set_bad("#cfcec9")  # holes
     vmax = 3.0
     plt.rcParams.update({"font.size": 7, "font.family": "serif"})
-    fig, axes = plt.subplots(2, 4, figsize=(7.16, 3.05), constrained_layout=True)
+    fig, axes = plt.subplots(2, 3, figsize=(7.16, 3.75), constrained_layout=True)
     for col, (name, f) in enumerate(fields):
         for row, (cls, label) in enumerate((("A", "push A"), ("B", "drag B"))):
             q, pooled = f[cls]
