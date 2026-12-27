@@ -97,11 +97,21 @@ def main() -> None:
         pts = MM * np.array([[sx, sy], [b.LX - sx, sy], [sx, b.LY - sy], [b.LX - sx, b.LY - sy]])
         for ax, phi, tag, label in zip(row[1:], modes, "AB", ("push A", "drag B")):
             w = phi[0::3].reshape(b.NX + 1, b.NY + 1).T
-            lim = np.abs(w).max()
-            ax.imshow(img, origin="lower", extent=ext, cmap="Greys", vmin=-1, vmax=1.4)
-            ax.contourf(xs, ys, w, 21, cmap="RdBu_r", vmin=-lim, vmax=lim, alpha=0.7)
+            m = np.pad(img >= 0.5, 1)
+            metal = m[1:, 1:] | m[1:, :-1] | m[:-1, 1:] | m[:-1, :-1]  # nodes touching metal
+            lim = np.abs(w[metal]).max()
+            ax.contourf(xs, ys, np.clip(w, -lim, lim), np.linspace(-lim, lim, 23), cmap="RdBu_r", alpha=0.8)
+            # no metal, no motion: blank the cuts and draw their edges
+            hole = np.zeros((*img.shape, 4))
+            hole[img < 0.5] = 1.0
+            ax.imshow(hole, origin="lower", extent=ext, interpolation="nearest", zorder=1.5)
+            fine = np.kron(np.pad(img, 1), np.ones((8, 8)))  # the voxel outline, plate edge included
+            step = MM * b.LX / b.NX / 8
+            ax.contour((np.arange(fine.shape[1]) - 7.5) * step, (np.arange(fine.shape[0]) - 7.5) * step, fine,
+                       [0.5], colors="0.25", linewidths=0.4, zorder=1.6)
             for line in nodal_lines(mesh, phi, b._ctx["dofs"], solid=x):
                 ax.plot(MM * line[:, 0], MM * line[:, 1], "k-", lw=0.9)
+            ax.spines[:].set_visible(False)  # the plate edge is drawn, open where a cut meets it
             rel = r[tag]["P"] / plain[tag]["P"]
             ax.set_title(f"{label}: {KHZ * r[tag]['freq_hz']:.2f} kHz, "
                          f"$P_{tag}$ {rel:.2f}")

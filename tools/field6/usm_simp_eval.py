@@ -300,7 +300,11 @@ def cmd_design(a) -> None:
             key = json.dumps(cand["params"], sort_keys=True)
             done.add(key)
             x3 = xc * trim_mask(xc, cand["params"])
-            r3 = um.solve3d(x3, refs3)
+            try:
+                r3 = um.solve3d(x3, refs3)
+            except ZeroDivisionError:  # a tracked mode at zero frequency: the plate has come apart
+                print(f"    3D {cand['params']}: zero frequency, the design has come apart", flush=True)
+                break
             r3["feature"] = um.feature_width(x3)
             tried.append({"trim": cand["params"], "split_2d": cand["split_percent"], "raw": r3})
             print(f"    3D {cand['params']}: split {r3['split_percent']:+.2f}% (2D {cand['split_percent']:+.2f}%) "
@@ -316,6 +320,12 @@ def cmd_design(a) -> None:
             near = [r for r in pool_rows if abs(r["split_percent"] + bias) <= 0.3]
             cand = max(near, key=lambda r: r["score"]) if near else \
                 min(pool_rows, key=lambda r: abs(r["split_percent"] + bias))
+        if not tried:
+            v["3d_failed"] = "tracked mode at zero frequency"
+            stage.unlink(missing_ok=True)
+            res["variants"][var] = v
+            print(f"  {var} final: no working design (NOT matched)", flush=True)
+            continue
         matched = [r for r in tried if abs(r["raw"]["split_percent"]) <= SPLIT_OK]
         fin = max(matched, key=lambda r: r["raw"]["score"]) if matched else \
             min(tried, key=lambda r: abs(r["raw"]["split_percent"]))

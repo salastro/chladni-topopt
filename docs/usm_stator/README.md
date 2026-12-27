@@ -10,9 +10,11 @@ higher.
 | `slits5_retuned.json`, `slit_retune.json` | the re-tuned slits |
 | `top5.json`, `notch_fref.json` | the best notch designs, by raw output and rescaled to one frequency |
 | `simp_*.json`, `retrim_*.json` | the thickened level-set and SIMP designs |
+| `next_study.json`, `next_study_rules.md` | the twelve further runs in the Discussion, failures included, and their rules |
 | `usm_3d_*.json` | 3D solids with and without patches, and with three layers |
 | `usm_crisp.json`, `usm_perf_full_summary.json`, `usm_dc1_summary.json` | Table II |
 | `usm_perf2_full_summary.json`, `usm_simp_*_summary.json` | the optimization runs |
 
 `tools/field6/usm_metrics.py`, `usm_simp_eval.py`, `usm_retrim3d.py` and
 `usm_notch_fref.py` write these files.
+`tools/field6/usm_next_pipeline.sh` runs the twelve further designs.
