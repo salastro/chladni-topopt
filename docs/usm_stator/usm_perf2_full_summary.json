@@ -1,0 +1,78 @@
+{
+  "converged": false,
+  "iterations": 800,
+  "constraints": {
+    "freq_split": -0.022540924655808148,
+    "patch_A": -0.050000000000000225,
+    "patch_B": -0.049999999999999115,
+    "support": -1.0480599478001738,
+    "frequency": -0.0355858151490982
+  },
+  "initial": {
+    "mode_A": {
+      "spectrum_position": 6,
+      "frequency_hz": 143.37303248275927,
+      "frequency_scaled_khz": 7.168651624137963,
+      "traced": 0.939799331103679,
+      "mean_gap_mm": 33.51345684340746,
+      "band_ratio": NaN,
+      "sign_agreement": NaN,
+      "patch_uniformity": 0.9999999999999996,
+      "coupling_vs_initial": 1.0,
+      "crosstalk": 8.989022261064296e-12,
+      "support_amplitude": 0.07033932281256408,
+      "tip_vs_initial": 1.0
+    },
+    "mode_B": {
+      "spectrum_position": 7,
+      "frequency_hz": 153.69098509663996,
+      "frequency_scaled_khz": 7.684549254831998,
+      "traced": 0.907469342251951,
+      "mean_gap_mm": 13.90804324515573,
+      "band_ratio": NaN,
+      "sign_agreement": NaN,
+      "patch_uniformity": 0.995667639967105,
+      "coupling_vs_initial": 1.0,
+      "crosstalk": 1.600065759115669e-11,
+      "support_amplitude": 0.04847091536291302,
+      "tip_vs_initial": 1.0
+    },
+    "split_percent": 6.9466189126206865,
+    "solid_fraction": 0.6671430512057211,
+    "holes": 18
+  },
+  "final": {
+    "mode_A": {
+      "spectrum_position": 6,
+      "frequency_hz": 150.4772609382018,
+      "frequency_scaled_khz": 7.52386304691009,
+      "traced": 0.9230769230769231,
+      "mean_gap_mm": 32.14697968642076,
+      "band_ratio": NaN,
+      "sign_agreement": NaN,
+      "patch_uniformity": 1.0000000000000002,
+      "coupling_vs_initial": 1.2880640700945385,
+      "crosstalk": 3.941789050131658e-10,
+      "support_amplitude": 0.08537686918635531,
+      "tip_vs_initial": 1.4731289318866034
+    },
+    "mode_B": {
+      "spectrum_position": 7,
+      "frequency_hz": 151.21452966489957,
+      "frequency_scaled_khz": 7.560726483244978,
+      "traced": 0.725752508361204,
+      "mean_gap_mm": 45.45136037552699,
+      "band_ratio": NaN,
+      "sign_agreement": NaN,
+      "patch_uniformity": 0.9999999999999991,
+      "coupling_vs_initial": 5.780360419086298,
+      "crosstalk": 3.9086635402749514e-10,
+      "support_amplitude": 0.20808082789082907,
+      "tip_vs_initial": 1.2976552517406634
+    },
+    "split_percent": 0.4887562404160418,
+    "solid_fraction": 0.7183938670249108,
+    "holes": 16
+  },
+  "scale": 50.0
+}

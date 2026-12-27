@@ -24,6 +24,13 @@ frequency (spurious localised modes).
 
     python examples/usm_stator_simp.py --quick
     python examples/usm_stator_simp.py            # 120 x 100
+    python examples/usm_stator_simp.py --outline-frozen --beta-max 32   # outline kept, crisp
+
+``--outline-frozen`` keeps the outer ring of elements solid, the density
+counterpart of the level set's fixed outline (holes may approach the edge but
+not break through it).  The reported design is the best feasible iterate
+once the projection has reached ``--beta-max`` (the design that is cut), or
+the last iterate if none is feasible there.
 
 Results go to ``results/usm_simp[_quick]/``.
 """
@@ -35,6 +42,7 @@ import json
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -54,8 +62,8 @@ from chladni_topopt.eigen import ShiftInvertEigen  # noqa: E402
 from chladni_topopt.filters import BetaContinuation, DensityFilter, ExponentialThreshold  # noqa: E402
 from chladni_topopt.io import save_history  # noqa: E402
 from chladni_topopt.optimizers.mma import MMA  # noqa: E402
-from chladni_topopt.usm import StatorGeometry, StatorPerformanceFormulation  # noqa: E402
-from examples.usm_stator import BRONZE, DRAG_MODE, ELEMENT, PUSH_MODE  # noqa: E402
+from chladni_topopt.usm import PatchLaminate, StatorGeometry, StatorPerformanceFormulation  # noqa: E402
+from examples.usm_stator import BRONZE, DRAG_MODE, ELEMENT, PUSH_MODE, laminate  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -161,11 +169,15 @@ class BestFeasible:
     iterate is the fair result to report.
     """
 
-    def __init__(self, tol: float = 1e-3, path: Path | None = None):
+    def __init__(self, tol: float = 1e-3, path: Path | None = None, ready=None):
         self.tol, self.obj, self.it, self.state, self.x = tol, np.inf, None, None, None
         self.path = path
+        #: ``ready()`` is True once iterates count (e.g. the projection is at beta_max).
+        self.ready = ready or (lambda: True)
 
     def __call__(self, it, state, responses, history):
+        if not self.ready():
+            return
         if np.all(np.isfinite(responses.values)) and np.all(responses.constraints <= self.tol):
             if responses.objective < self.obj:
                 self.obj, self.it, self.state = responses.objective, it, state
@@ -175,6 +187,22 @@ class BestFeasible:
                     np.savez_compressed(self.path, x=state.design.x, xbar=state.design.xbar,
                                         phi_a=state.modes[0].phi_full, phi_b=state.modes[1].phi_full,
                                         iteration=it, objective=self.obj)
+
+
+class FinalMove:
+    """Shrinks the MMA move limit once the projection is at beta_max.
+
+    A crisp design flips whole elements for small density steps, and with the
+    eigenvalue constraints a large move limit makes the last stage oscillate
+    between two designs; a smaller limit lets it settle.
+    """
+
+    def __init__(self, driver, beta_max: float, move: float):
+        self.driver, self.beta_max, self.move = driver, beta_max, move
+
+    def __call__(self, it, state, responses, history):
+        if self.driver.continuation.beta >= self.beta_max - 1e-9:
+            self.driver.optimizer.move = min(self.driver.optimizer.move, self.move)
 
 
 def build(args):
@@ -192,9 +220,17 @@ def build(args):
     if args.quick:
         config = config.coarsen(2)
     mesh = config.mesh.build()
+    # Patches bonded into the plate model, exactly as in the level-set runs.
+    reference = getattr(args, "patch_laminate", "off")
+    lag = getattr(args, "shear_lag", None)
+    thickness = getattr(args, "patch_t", 0.05)
+    charge = None
+    if reference != "off" and lag:
+        charge = PatchLaminate(thickness=thickness, shear_lag=lag).efficiencies(mesh, geom)
     formulation = _ClampedPerformance(
         mesh=mesh, geometry=geom, split=0.005, kappa_patch=0.05,
         support_max=0.0025, freq_hz=args.freq_hz, freq_tol=0.02,
+        charge_efficiency=charge,
     )
     config = replace(config, formulation=formulation)
     parts = build_common(config, verbose=True)
@@ -203,6 +239,9 @@ def build(args):
     frozen = np.zeros(mesh.n_elem, bool)
     for x0, y0, x1, y1 in geom.solid_regions():
         frozen |= (c[:, 0] >= x0) & (c[:, 0] <= x1) & (c[:, 1] >= y0) & (c[:, 1] <= y1)
+    if getattr(args, "outline_frozen", False):   # the outer ring of elements stays solid
+        h = parts.unit
+        frozen |= ((c[:, 0] < h) | (c[:, 0] > geom.lx - h) | (c[:, 1] < h) | (c[:, 1] > geom.ly - h))
     index, n_q = quarter_index(mesh.nx, mesh.ny)
     rmin = args.rmin_elements * parts.unit
     filt = SymmetricFrozenFilter(DensityFilter(rmin=rmin, centroids=c), index, frozen, n_q)
@@ -216,6 +255,8 @@ def build(args):
         factorizer=parts.factorizer, formulation=formulation,
         selections=parts.selections, trackers=parts.trackers, weights=parts.weights,
     )
+    laminate(SimpleNamespace(analysis=analysis, mesh=mesh, assembler=parts.assembler),
+             reference, thickness, shear_lag=lag)
     driver = TopologyOptimizer(
         analysis=analysis,
         optimizer=MMA(n=n_q, m=len(formulation.constraint_names), move=args.move),
@@ -241,14 +282,24 @@ def main():
     ap.add_argument("--freq-hz", type=float, default=153.8)
     ap.add_argument("--n-modes", type=int, default=24)
     ap.add_argument("--solver", choices=["auto", "superlu", "pardiso"], default="auto")
+    ap.add_argument("--move-final", type=float, default=0.01,
+                    help="MMA move limit once beta has reached --beta-max")
+    ap.add_argument("--outline-frozen", action="store_true",
+                    help="keep the outer ring of elements solid (the level set's fixed outline)")
+    ap.add_argument("--patch-laminate", choices=["off", "neutral", "plate"], default="off",
+                    help="bond the piezo patches into the plate model (as examples/usm_stator.py)")
+    ap.add_argument("--patch-t", type=float, default=0.05, help="piezo layer thickness, model scale (m)")
+    ap.add_argument("--shear-lag", type=float, default=None,
+                    help="shear-lag length of the patches, model scale (m)")
     ap.add_argument("--outdir", type=Path, default=None)
     args = ap.parse_args()
     outdir = args.outdir or Path("results") / ("usm_simp_quick" if args.quick else "usm_simp_full")
     outdir.mkdir(parents=True, exist_ok=True)
 
     geom, mesh, analysis, driver, x0, formulation = build(args)
-    best = BestFeasible(path=outdir / "best_feasible.npz")
-    driver.callbacks = [best]
+    best = BestFeasible(path=outdir / "best_feasible.npz",
+                        ready=lambda: driver.continuation.beta >= args.beta_max - 1e-9)
+    driver.callbacks = [best, FinalMove(driver, args.beta_max, args.move_final)]
     result = driver.run(x0)
     save_history(outdir / "history.json", result.history)
     rec = result.history.records

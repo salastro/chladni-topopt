@@ -1,0 +1,41 @@
+{
+  "converged": true,
+  "iterations": 333,
+  "best_feasible_iteration": 333,
+  "constraints": {
+    "freq_split": -0.003375226126704156,
+    "patch_A": -0.05000000000000045,
+    "patch_B": -0.049153410477193196,
+    "support": -0.007286157296588769,
+    "frequency": -0.0005205237332739365
+  },
+  "perf": 11.482382874291636,
+  "perf_A": 2.1211636334960784,
+  "perf_B": 5.413247093703233,
+  "free_support": 0.047586320984769205,
+  "mean_freq_hz": 150.75576121993464,
+  "freq_A": 150.37974847715938,
+  "freq_B": 151.13083844785018,
+  "solid_fraction": 0.5427809659992975,
+  "grey_fraction": 0.012333333333333333,
+  "beta": 32.0,
+  "settings": {
+    "quick": false,
+    "iterations": 600,
+    "tol": 0.0001,
+    "x0": 0.72,
+    "rmin_elements": 3.0,
+    "move": 0.05,
+    "beta_max": 32.0,
+    "beta_interval": 60,
+    "freq_hz": 153.8,
+    "n_modes": 24,
+    "solver": "auto",
+    "move_final": 0.01,
+    "outline_frozen": true,
+    "patch_laminate": "off",
+    "patch_t": 0.05,
+    "shear_lag": null,
+    "outdir": "results/usm_simp_fixed_bare"
+  }
+}

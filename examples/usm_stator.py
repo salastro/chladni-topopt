@@ -58,9 +58,12 @@ from chladni_topopt.material import SolidVoidErsatz  # noqa: E402
 from chladni_topopt.metrics import nodal_line_fit, nodal_lines  # noqa: E402
 from chladni_topopt.regularizers import count_holes  # noqa: E402
 from chladni_topopt.usm import (  # noqa: E402
+    PatchLaminate,
     StatorFormulation,
     StatorGeometry,
     StatorPerformanceFormulation,
+    laminated_assembler,
+    patch_elements,
 )
 
 #: Phosphor bronze (CuSn8), a common stator metal.
@@ -103,6 +106,32 @@ def penalise(problem, power: float):
     return problem
 
 
+def laminate(problem, reference: str | None, thickness: float = 0.05, efficiency: float = 1.0,
+             shear_lag: float | None = None):
+    """Bond the piezo patches into the plate model (analysis and adjoint).
+
+    ``reference`` is ``None`` (bare plate under the patches, the default) or a
+    :class:`~chladni_topopt.usm.PatchLaminate` reference surface,
+    ``"neutral"`` or ``"plate"``; ``shear_lag`` switches to the edge-loss
+    model (see the class).  The patches are frozen solid, so the laminate is
+    a constant addition to ``K`` and ``M``.
+    """
+    if reference in (None, "off"):
+        return problem
+    material = problem.analysis.material
+    geom = StatorGeometry()
+    assembler = laminated_assembler(
+        problem.analysis.assembler, patch_elements(problem.mesh, geom),
+        PatchLaminate(thickness=thickness, reference=reference, efficiency=efficiency,
+                      shear_lag=shear_lag),
+        material.e, material.rho, geom,
+    )
+    problem.analysis.assembler = assembler
+    problem.analysis.sensitivity.assembler = assembler
+    problem.assembler = assembler
+    return problem
+
+
 def build(args):
     geom = StatorGeometry()
     mesh = MeshConfig(lx=geom.lx, ly=geom.ly, nx=round(geom.lx / ELEMENT),
@@ -121,6 +150,12 @@ def build(args):
     factor = getattr(args, "coarsen", None) or (2 if args.quick else 1)
     if factor > 1:
         config = config.coarsen(factor)
+    # With a shear-lag patch model the patch charge counts the share of the
+    # plate's strain the piezo layer takes up, as the laminate's stiffness does.
+    charge = None
+    if getattr(args, "patch_laminate", "off") not in (None, "off") and getattr(args, "shear_lag", None):
+        charge = PatchLaminate(thickness=args.patch_t, shear_lag=args.shear_lag).efficiencies(
+            config.mesh.build(), geom)
     if getattr(args, "loss", "pattern") == "perf":
         # Performance loss: tip-ellipse area, matched frequencies, one strain
         # sign per patch, and a support point still in both modes, wherever
@@ -131,12 +166,14 @@ def build(args):
             split_target=getattr(args, "split_target", 0.0), kappa_patch=args.kappa_patch,
             support_max=getattr(args, "support_max", 0.0025),
             freq_hz=getattr(args, "freq_hz", None), freq_tol=getattr(args, "freq_tol", 0.02),
+            charge_efficiency=charge,
         )
     else:
         formulation = StatorFormulation(
             mesh=config.mesh.build(), geometry=geom, split=args.split,
             split_target=getattr(args, "split_target", 0.0),
             kappa_patch=args.kappa_patch, support_weight=getattr(args, "support_weight", 0.0),
+            charge_efficiency=charge,
         )
     config = replace(config, formulation=formulation)
     levelset = LevelSetConfig(
@@ -207,6 +244,48 @@ def metrics(problem, geom, state, diag, scale):
     out["solid_fraction"] = state.design.volume_fraction
     out["holes"] = count_holes(mesh, xbar)
     return out
+
+
+def tip_output(problem, geom, modes, charge=None):
+    """Absolute ``[P_A, P_B]``, ``P_s = |Q_s m_s| / lambda_s``, of ``(phi_full, lambda)`` pairs.
+
+    The modes are mass-normalised; ``Q_s`` is patch group ``s``'s charge and
+    ``m_A = w``, ``m_B = theta_x`` at the tip, as in
+    :class:`~chladni_topopt.usm.StatorPerformanceFormulation`.
+    """
+    f = StatorFormulation(mesh=problem.mesh, geometry=geom, charge_efficiency=charge)
+    out = []
+    for (phi, lam), w, dof in zip(modes, f._patch_w, (f._tip_w, f._tip_tx)):
+        _, q, _ = f._patch(w, phi)
+        out.append(float(abs(q * phi[dof]) / lam))
+    return out
+
+
+def plain_plate_modes(problem, references):
+    """Push and drag modes of the uncut plate (``xbar = 1``), same model and material law.
+
+    Picked by MAC of ``w`` against ``references`` (the start's push and drag
+    modes), skipping rigid-body modes.  Returns ``[(phi_full, lambda)]`` and
+    the two MAC values.
+    """
+    an = problem.analysis
+    ones = np.ones(problem.mesh.n_elem)
+    k = an.assembler.stiffness(an.material.youngs(ones))
+    m = an.assembler.mass(an.material.density(ones))
+    sol = an.eigen_solver.solve(k, m, problem.dofs)
+    nd = problem.mesh.ndof_per_node
+    picks, macs = [], []
+    for ref in references:
+        r = ref[0::nd]
+
+        def mac(j):
+            w = sol.full[0::nd, j]
+            return float((w @ r) ** 2 / ((w @ w) * (r @ r))) if sol.values[j] > 1.0 else 0.0
+
+        j = max(range(sol.full.shape[1]), key=mac)
+        picks.append((sol.full[:, j], float(sol.values[j])))
+        macs.append(mac(j))
+    return picks, macs
 
 
 def plot_design(problem, geom, state, title, path):
@@ -299,6 +378,17 @@ def main() -> None:
                         help="model split to aim at, as a fraction; minus the measured "
                              "model-to-cut bias gives a cut plate with equal frequencies")
     parser.add_argument("--kappa-patch", type=float, default=0.05)
+    parser.add_argument("--patch-laminate", choices=["off", "neutral", "plate"], default="off",
+                        help="model the piezo patches as a PZT-5A layer bonded under the plate: "
+                             "bending about the section's neutral surface or the plate's mid-plane")
+    parser.add_argument("--patch-t", type=float, default=0.05,
+                        help="piezo layer thickness at model scale, m (with --patch-laminate)")
+    parser.add_argument("--shear-lag", type=float, default=None,
+                        help="shear-lag length of the patches at model scale, m: edge losses in "
+                             "the laminate's stiffness and in the patch charge (with --patch-laminate)")
+    parser.add_argument("--patch-efficiency", type=float, default=1.0,
+                        help="fraction of the piezo layer's modulus the laminate carries "
+                             "(edge effect of patches a few plate thicknesses wide)")
     parser.add_argument("--power", type=float, default=1.0,
                         help="stiffness exponent of the ersatz void: E ~ xbar^power, mass linear")
     parser.add_argument("--step-min", type=float, default=None,
@@ -328,6 +418,7 @@ def main() -> None:
 
     geom, config, levelset = build(args)
     problem = penalise(build_levelset_problem(config, levelset), args.power)
+    problem = laminate(problem, args.patch_laminate, args.patch_t, args.patch_efficiency, args.shear_lag)
     if args.init is not None:
         # Polish: restart from a saved design, typically with a narrower
         # Heaviside band so the grey boundary the model sees is closer to the
@@ -365,6 +456,7 @@ def main() -> None:
         "initial": before,
         "final": after,
         "scale": args.scale,
+        "args": {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()},
     }
     inner = problem.analysis.formulation
     inner = getattr(inner, "inner", inner)
@@ -375,8 +467,21 @@ def main() -> None:
         summary["perf_abs"] = {"A": d["perf_A"] * inner.perf_ref[0],
                                "B": d["perf_B"] * inner.perf_ref[1]}
         summary["perf_abs"]["area"] = summary["perf_abs"]["A"] * summary["perf_abs"]["B"]
+    # Absolute output per volt of the uncut plate and of the start, in this
+    # run's model, so histories can be read relative to the plain plate.
+    inner_f = getattr(config.formulation, "inner", config.formulation)
+    charge = getattr(inner_f, "charge_efficiency", None)
+    start = [(m.phi_full, m.value) for m in first.state.modes]
+    plain, plain_mac = plain_plate_modes(problem, [phi for phi, _ in start])
+    summary["P_plain"] = tip_output(problem, geom, plain, charge)
+    summary["P_plain_mac"] = plain_mac
+    summary["f_plain_hz"] = [float(np.sqrt(lam) / (2 * np.pi)) for _, lam in plain]
+    summary["P_start"] = tip_output(problem, geom, start, charge)
+    summary["P_final"] = tip_output(problem, geom, [(m.phi_full, m.value) for m in result.state.modes],
+                                    charge)
     (outdir / "summary.json").write_text(json.dumps(summary, indent=2))
     np.savez_compressed(outdir / "design.npz", phi=result.x, xbar=result.state.design.xbar,
+                        xbar0=first.state.design.xbar, phi0=problem.x0,
                         phi_a=result.state.modes[0].phi_full, phi_b=result.state.modes[1].phi_full)
 
     plot_design(problem, geom, first.state, "initial perforated plate", outdir / "initial.png")

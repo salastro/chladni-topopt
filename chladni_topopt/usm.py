@@ -31,17 +31,31 @@ the tip motion.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Sequence
 
 import numpy as np
 import scipy.sparse as sp
 
+from .assembly import Assembler
 from .formulations import SignedPatternFormulation
 from .mesh import StructuredQuadMesh
 from .state import DesignState, Responses, TargetMode
 
 Rect = tuple[float, float, float, float]
+
+
+def curvature_operators(mesh: StructuredQuadMesh) -> tuple[sp.csr_matrix, sp.csr_matrix]:
+    """``(n_elem, n_dof)`` maps from a mode to ``kappa_xx`` and to ``kappa_yy`` at element centres."""
+    conn = mesh.connectivity()
+    nd = mesh.ndof_per_node
+    ddx = np.array([-1.0, 1.0, 1.0, -1.0]) / (2.0 * mesh.dx)
+    ddy = np.array([-1.0, -1.0, 1.0, 1.0]) / (2.0 * mesh.dy)
+    rows = np.repeat(np.arange(mesh.n_elem), 4)
+    shape = (mesh.n_elem, mesh.n_dof)
+    kxx = sp.csr_matrix((np.tile(-ddx, mesh.n_elem), (rows, (conn * nd + 2).ravel())), shape=shape)
+    kyy = sp.csr_matrix((np.tile(ddy, mesh.n_elem), (rows, (conn * nd + 1).ravel())), shape=shape)
+    return kxx, kyy
 
 
 def trace_curvature_operator(mesh: StructuredQuadMesh) -> sp.csr_matrix:
@@ -230,6 +244,10 @@ class StatorFormulation:
     support_weight: float = 0.0
     lever: float = 0.2
     support_ref: list[float] | None = None
+    #: Per-element ``(eta_x, eta_y)``: the share of the plate's ``kappa_xx`` and
+    #: ``kappa_yy`` a patch's piezo layer takes up (:meth:`PatchLaminate.efficiencies`).
+    #: ``None`` counts the full trace, as for a patch with no edge losses.
+    charge_efficiency: tuple[np.ndarray, np.ndarray] | None = None
 
     constraint_names: tuple[str, ...] = (
         "sign_A", "zone_A", "sign_B", "zone_B", "freq_split",
@@ -239,7 +257,13 @@ class StatorFormulation:
     def __post_init__(self) -> None:
         for p in self.patterns:
             p.kappa, p.eta_min = self.kappa, self.eta_min
-        self._trace = trace_curvature_operator(self.mesh)
+        if self.charge_efficiency is None:
+            self._trace = trace_curvature_operator(self.mesh)
+        else:
+            kxx, kyy = curvature_operators(self.mesh)
+            ex, ey = self.charge_efficiency
+            self._trace = (sp.diags(np.asarray(ex, float)) @ kxx
+                           + sp.diags(np.asarray(ey, float)) @ kyy).tocsr()
         self._patch_w = [g.weights(self.mesh) for g in self.geometry.patch_groups()]
         nd = self.mesh.ndof_per_node
         tip = _nearest_node(self.mesh, self.geometry.tip)
@@ -435,12 +459,15 @@ class StatorPerformanceFormulation:
     perf_ref: list[float] | None = None
     coupling_ref: list[float] | None = None
     tip_ref: list[float] | None = None
+    #: See :attr:`StatorFormulation.charge_efficiency`.
+    charge_efficiency: tuple[np.ndarray, np.ndarray] | None = None
     constraint_names: tuple[str, ...] = ("freq_split", "patch_A", "patch_B", "support", "frequency")
 
     def __post_init__(self) -> None:
         from .field6 import node_solidity_operator  # late: field6 imports this module
 
-        self._base = StatorFormulation(mesh=self.mesh, geometry=self.geometry)
+        self._base = StatorFormulation(mesh=self.mesh, geometry=self.geometry,
+                                       charge_efficiency=self.charge_efficiency)
         self._B = node_solidity_operator(self.mesh)
         xy = self.mesh.node_coords()
         g = self.geometry
@@ -569,3 +596,307 @@ class StatorPerformanceFormulation:
             names=("objective",) + self.constraint_names,
             values=values, dphi=dphi, dlam=dlam, dxbar=dxbar, diagnostics=diag,
         )
+
+
+# -- piezo patches as laminated plate elements ----------------------------
+
+
+@dataclass(frozen=True)
+class PatchLaminate:
+    """A piezo layer bonded under the plate on the patch footprints.
+
+    Without it the plate model carries the patches only as charge weights,
+    and the plate under them is bare metal.  A real patch adds stiffness and
+    mass exactly where the drive acts.  Here each patch element is a two-layer
+    section, the plate (``z`` in ``[-h/2, h/2]``) on a piezo layer of
+    thickness ``t`` (``[-h/2 - t, -h/2]``), integrated through the thickness:
+
+    * bending ``D = sum_i E_i C(nu_i) int (z - z_r)^2 dz`` about a reference
+      surface ``z_r``, with ``C(nu)`` the plate's ``D / E`` matrix;
+    * transverse shear ``kappa sum_i G_i t_i``;
+    * mass ``sum_i rho_i t_i`` and rotary inertia ``sum_i rho_i int (z - z_r)^2 dz``.
+
+    The section is unsymmetric, so bending and stretching couple, and the
+    plate model has no in-plane unknowns to carry that coupling.
+    ``reference`` picks one of the two limits: ``"neutral"`` bends the
+    section about its own neutral surface, free to stretch (the reduced
+    stiffness ``D - B^2 / A``, a lower bound); ``"plate"`` bends it about the
+    plate's mid-plane, as if the surrounding plate held that surface (an
+    upper bound).  For PZT-5A a quarter of the plate thick the two differ by
+    5 % in ``D``.
+
+    The defaults are the 3D check's patches (``tools/field6/usm_3d.py``):
+    PZT-5A, short circuit, at model scale.
+
+    Laminated plate theory assumes the layer strains with the plate
+    everywhere.  A patch only one to three plate thicknesses across does so
+    only away from its free edges, where its stress has to build up from
+    zero over a shear-lag length ``l``: along a patch of length ``L`` the
+    layer's strain is the plate face's times
+    ``1 - cosh(x / l) / cosh(L / 2l)`` (``x`` from the patch centre; Crawley
+    and de Luis's shear-lag profile for a perfect bond).  ``shear_lag = l``
+    applies that profile across each patch footprint in ``x`` and ``y``:
+    element by element, the layer's ``kappa_xx`` and ``kappa_yy`` stiffness
+    and its charge (:attr:`StatorFormulation.charge_efficiency`) are scaled
+    by the element's average ``eta_x`` and ``eta_y``, the coupling terms by
+    ``sqrt(eta_x eta_y)``, the transverse shear by their mean; the mass is
+    the layer's in full (:meth:`increments`).  ``efficiency`` instead scales
+    the layer's modulus uniformly, for the stiffness only.
+    """
+
+    e: float = 61e9
+    poisson: float = 0.35
+    rho: float = 7750.0
+    thickness: float = 0.05
+    reference: str = "neutral"
+    efficiency: float = 1.0
+    shear_lag: float | None = None
+
+    def efficiencies(self, mesh: StructuredQuadMesh, geometry: StatorGeometry):
+        """Per-element ``(eta_x, eta_y)``: 0 off the patches, 1 on them without shear lag."""
+        ex, ey = np.zeros(mesh.n_elem), np.zeros(mesh.n_elem)
+        c = mesh.elem_centroids()
+        for group in geometry.patch_groups():
+            for rect in group.rects:
+                on = _in_rect(c, rect)
+                if self.shear_lag is None:
+                    ex[on], ey[on] = 1.0, 1.0
+                    continue
+                x0, y0, x1, y1 = rect
+                # The footprint as the cut mesh has it: the elements inside.
+                xs, ys = c[on, 0], c[on, 1]
+                for out, pos, d, lo, hi in ((ex, xs, mesh.dx, xs.min(), xs.max()),
+                                            (ey, ys, mesh.dy, ys.min(), ys.max())):
+                    a, b = lo - 0.5 * d, hi + 0.5 * d
+                    out[on] = _shear_lag_average(pos - 0.5 * d, pos + 0.5 * d, a, b, self.shear_lag)
+        return ex, ey
+
+    def directional_terms(self, element, coords: np.ndarray):
+        """Unit stiffness terms of a laminated element, ``(12, 12)`` each.
+
+        ``"11"``, ``"22"``, ``"12"``, ``"66"``: ``int B^T C B`` for a bending
+        matrix ``C`` with that one entry 1 (``"12"`` sets both off-diagonal
+        entries); ``"shear"``: ``kappa int Bs^T Bs``.  An element adds
+        ``sum_ij dD_ij k_ij + G_s k_shear`` for the section's increments
+        :meth:`increments`.
+        """
+        from .elements.mindlin_q4 import _GAUSS_2X2, shape_functions
+
+        basis = {"11": np.diag([1.0, 0.0, 0.0]), "22": np.diag([0.0, 1.0, 0.0]),
+                 "12": np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+                 "66": np.diag([0.0, 0.0, 1.0])}
+        out = {key: np.zeros((12, 12)) for key in basis}
+        for (xi, eta), weight in _GAUSS_2X2:
+            _, dn = shape_functions(xi, eta)
+            jac = dn @ coords
+            b = element._b_bending(np.linalg.solve(jac, dn))
+            for key, c in basis.items():
+                out[key] += weight * np.linalg.det(jac) * (b.T @ c @ b)
+        h, nu = element.thickness, element.poisson
+        k0 = element.unit_matrices(coords)[0]
+        bend = replace(element, shear_correction=0.0).unit_matrices(coords)[0]
+        # k0 - bend = kappa h / (2 (1 + nu)) int Bs^T Bs
+        out["shear"] = (k0 - bend) * (2.0 * (1.0 + nu) / h)
+        return {key: 0.5 * (m + m.T) for key, m in out.items()}
+
+    def increments(self, eta_x, eta_y, e: float, poisson: float, h: float):
+        """What the layer adds to the section, per element: ``dD_11, dD_22, dD_12, dD_66, G_s``.
+
+        The layer's in-plane stiffness is the piezo's with its ``xx`` and
+        ``yy`` rows scaled by ``eta_x`` and ``eta_y`` (``Q' = S Q S``,
+        ``S = diag(sqrt eta_x, sqrt eta_y, (eta_x eta_y)^(1/4))``).  About the
+        plate's mid-plane the section has ``A``, ``B`` and ``D``; bent about its
+        neutral surface, free to stretch (``reference="neutral"``), it has
+        ``D - B A^-1 B``, else ``D``.  ``G_s = sum_i G_i t_i`` minus the plate's,
+        with the layer's shear modulus scaled by the mean efficiency.
+        """
+        ex, ey = np.asarray(eta_x, float), np.asarray(eta_y, float)
+        t, nu = self.thickness, self.poisson
+        z0, z1 = -0.5 * h - t, -0.5 * h
+        first, second = 0.5 * (z1**2 - z0**2), (z1**3 - z0**3) / 3.0
+        qp = self.e / (1.0 - nu**2)
+        qb = e / (1.0 - poisson**2)
+        sx, sy = np.sqrt(ex), np.sqrt(ey)
+        # orthotropic in-plane matrices: entries 11, 22, 12, 66, per element
+        pzt = {"11": qp * ex, "22": qp * ey, "12": qp * nu * sx * sy,
+               "66": qp * 0.5 * (1.0 - nu) * sx * sy}
+        plate = {"11": qb, "22": qb, "12": qb * poisson, "66": qb * 0.5 * (1.0 - poisson)}
+        dD = {k: v * second for k, v in pzt.items()}
+        if self.reference == "neutral":
+            # D* = D - B A^-1 B; A and B are block-diagonal: [[11, 12], [12, 22]] and 66.
+            A = {k: plate[k] * h + pzt[k] * t for k in pzt}
+            B = {k: pzt[k] * first for k in pzt}  # the plate's own first moment is 0
+            det = A["11"] * A["22"] - A["12"] ** 2
+            inv = {"11": A["22"] / det, "22": A["11"] / det, "12": -A["12"] / det}
+            # (B A^-1 B) for the symmetric 2x2 blocks
+            b11, b22, b12 = B["11"], B["22"], B["12"]
+            m11 = b11 * inv["11"] + b12 * inv["12"]
+            m12 = b11 * inv["12"] + b12 * inv["22"]
+            m21 = b12 * inv["11"] + b22 * inv["12"]
+            m22 = b12 * inv["12"] + b22 * inv["22"]
+            dD["11"] = dD["11"] - (m11 * b11 + m12 * b12)
+            dD["22"] = dD["22"] - (m21 * b12 + m22 * b22)
+            dD["12"] = dD["12"] - (m11 * b12 + m12 * b22)
+            dD["66"] = dD["66"] - B["66"] ** 2 / A["66"]
+        elif self.reference != "plate":
+            raise ValueError(f"unknown reference surface {self.reference!r}")
+        g_s = self.e / (2.0 * (1.0 + nu)) * t * 0.5 * (ex + ey)
+        return dD["11"], dD["22"], dD["12"], dD["66"], g_s
+
+    def layers(self, e: float, poisson: float, rho: float, h: float):
+        """``[(E, nu, rho, z0, z1)]`` for the plate and the piezo layer, and ``z_r``."""
+        layers = [
+            (e, poisson, rho, -0.5 * h, 0.5 * h),
+            (self.efficiency * self.e, self.poisson, self.rho, -0.5 * h - self.thickness, -0.5 * h),
+        ]
+        if self.reference == "neutral":
+            q = [ei / (1.0 - nui**2) for ei, nui, *_ in layers]
+            first = sum(qi * 0.5 * (z1**2 - z0**2) for qi, (*_, z0, z1) in zip(q, layers))
+            zero = sum(qi * (z1 - z0) for qi, (*_, z0, z1) in zip(q, layers))
+            z_ref = first / zero
+        elif self.reference == "plate":
+            z_ref = 0.0
+        else:
+            raise ValueError(f"unknown reference surface {self.reference!r}")
+        return layers, z_ref
+
+    def element_matrices(self, element, e: float, rho: float, coords: np.ndarray):
+        """``(k, m)`` of one laminated element, in absolute units.
+
+        ``element`` is the plate's :class:`~chladni_topopt.elements.MindlinQ4`
+        (thickness ``h``, the plate's Poisson's ratio); ``e`` and ``rho`` are
+        the plate's modulus and density.  Bending and shear are split out of
+        the element's own unit matrices, so the laminate shares its
+        integration scheme (MITC4 shear) with the rest of the plate.
+        """
+        h, nu = element.thickness, element.poisson
+        layers, z_ref = self.layers(e, nu, rho, h)
+        second = [((z1 - z_ref) ** 3 - (z0 - z_ref) ** 3) / 3.0 for *_, z0, z1 in layers]
+        k0, m0 = element.unit_matrices(coords)
+
+        def bending(nu_i):  # (h^3 / 12) int B^T C(nu_i) B
+            return replace(element, poisson=nu_i, shear_correction=0.0).unit_matrices(coords)[0]
+
+        shear = k0 - bending(nu)  # kappa h / (2 (1 + nu)) int Bs^T Bs
+        k = sum(ei * s / (h**3 / 12.0) * bending(nui)
+                for (ei, nui, *_), s in zip(layers, second))
+        k = k + shear * (2.0 * (1.0 + nu) / h) * sum(
+            ei / (2.0 * (1.0 + nui)) * (z1 - z0) for ei, nui, _, z0, z1 in layers
+        )
+        w = np.zeros(m0.shape[0], bool)
+        w[0::element.ndof_per_node] = True
+        translation = np.where(np.outer(w, w), m0, 0.0)  # h int N^T N on w
+        rotation = m0 - translation  # (h^3 / 12) int N^T N on the rotations
+        mass = sum(ri * (z1 - z0) for _, _, ri, z0, z1 in layers)
+        inertia = sum(ri * s for (_, _, ri, *_), s in zip(layers, second))
+        m = translation * (mass / h) + rotation * (inertia / (h**3 / 12.0))
+        return 0.5 * (k + k.T), 0.5 * (m + m.T)
+
+
+def patch_elements(mesh: StructuredQuadMesh, geometry: StatorGeometry) -> np.ndarray:
+    """Indices of the elements under any patch (centroid inside a footprint)."""
+    on = np.zeros(mesh.n_elem, bool)
+    for group in geometry.patch_groups():
+        on |= group.weights(mesh) != 0.0
+    return np.flatnonzero(on)
+
+
+def laminated_assembler(assembler, elements: np.ndarray, laminate: PatchLaminate,
+                        e: float, rho: float, geometry: StatorGeometry | None = None):
+    """``assembler`` with ``laminate`` bonded under ``elements``.
+
+    The patch elements must stay solid (``xbar = 1``): the stator's patches
+    are frozen regions of the level set, and a cut design keeps them.  There
+    the plate's material gives ``E k_0`` and ``rho m_0``, so each patch
+    element adds a constant: ``k_lam - E k_0`` and ``m_lam - rho m_0``, or
+    with ``laminate.shear_lag`` the layer's terms weighted by the element's
+    efficiencies (which need the patch footprints, ``geometry``).  The design
+    sensitivities need no change: ``dxbar / dPhi`` vanishes on the patches,
+    and everywhere else ``K`` and ``M`` depend on the design as before.
+    """
+    mesh, element = assembler.mesh, assembler.element
+    coords = mesh.node_coords()[mesh.connectivity()[0]]
+    elements = np.asarray(elements, int)
+    on = np.zeros(mesh.n_elem)
+    on[elements] = 1.0
+    k0, m0 = element.unit_matrices(coords)
+    if laminate.shear_lag is None:
+        k_lam, m_lam = laminate.element_matrices(element, e, rho, coords)
+        k_terms = [(k_lam - e * k0, on)]
+        m_lam_ = m_lam
+    else:
+        if geometry is None:
+            raise ValueError("a shear-lag laminate needs the patch footprints (geometry)")
+        ex, ey = laminate.efficiencies(mesh, geometry)
+        terms = laminate.directional_terms(element, coords)
+        d11, d22, d12, d66, g_s = laminate.increments(ex, ey, e, element.poisson, element.thickness)
+        k_terms = [(terms["11"], d11 * on), (terms["22"], d22 * on), (terms["12"], d12 * on),
+                   (terms["66"], d66 * on), (terms["shear"], g_s * on)]
+        # the layer's mass in full, rotary inertia about the plate's mid-plane
+        m_lam_ = replace(laminate, reference="plate", efficiency=0.0,
+                         shear_lag=None).element_matrices(element, e, rho, coords)[1]
+    m_terms = [(m_lam_ - rho * m0, on)]
+    return LaminatedAssembler(mesh, element, assembler.dofs, elements=elements,
+                              laminate=laminate, k_terms=k_terms, m_terms=m_terms)
+
+
+@dataclass
+class LaminatedAssembler(Assembler):
+    """An :class:`~chladni_topopt.assembly.Assembler` with laminated patch elements.
+
+    ``K`` and ``M`` gain constants on the patch elements: ``k_terms`` and
+    ``m_terms`` list ``(12 x 12 matrix, per-element weight)``.  They are
+    added to the stored entries, so the sparsity pattern (shared by ``K``
+    and ``M``, which the adjoint relies on) is unchanged.  ``ke0`` and
+    ``me0``, which the adjoint differentiates, stay the plate's.
+    """
+
+    elements: np.ndarray = field(default=None)
+    laminate: PatchLaminate = field(default_factory=PatchLaminate)
+    k_terms: list = field(default_factory=list)
+    m_terms: list = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        n_elem, n_edof = self.element_dofs.shape
+        red = self.dofs.reduced_index()
+        rows = red[np.repeat(self.element_dofs, n_edof, axis=1).ravel()]
+        cols = red[np.tile(self.element_dofs, (1, n_edof)).ravel()]
+        keep = (rows >= 0) & (cols >= 0)
+        n = self.n_free
+        # The same slot numbering as Assembler.__post_init__.
+        key = cols[keep].astype(np.int64) * n + rows[keep]
+        slots, slot_of_entry = np.unique(key, return_inverse=True)
+        local = np.tile(np.arange(n_edof * n_edof), n_elem)[keep]
+        elem = np.repeat(np.arange(n_elem), n_edof * n_edof)[keep]
+
+        def data(terms):
+            out = np.zeros(len(slots))
+            for mat, weight in terms:
+                out += np.bincount(slot_of_entry, mat.ravel()[local] * np.asarray(weight)[elem],
+                                   len(slots))
+            return out
+
+        self._k_data = data(self.k_terms)
+        self._m_data = data(self.m_terms)
+
+    def stiffness(self, youngs: np.ndarray) -> sp.csc_matrix:
+        mat = super().stiffness(youngs)
+        mat.data = mat.data + self._k_data
+        return mat
+
+    def mass(self, densities: np.ndarray) -> sp.csc_matrix:
+        mat = super().mass(densities)
+        mat.data = mat.data + self._m_data
+        return mat
+
+
+def _shear_lag_average(a: np.ndarray, b: np.ndarray, lo: float, hi: float, length: float) -> np.ndarray:
+    """Mean over ``[a, b]`` of ``1 - cosh((x - c) / l) / cosh(L / 2l)``, patch ``[lo, hi]``."""
+    c, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
+    u = half / length
+    # sinh / cosh ratios without overflow: divide through by cosh(u)
+    def s(x):
+        v = (x - c) / length
+        return np.sign(v) * 0.5 * (np.exp(np.abs(v) - u) - np.exp(-np.abs(v) - u)) / (0.5 * (1.0 + np.exp(-2.0 * u)))
+    return 1.0 - length * (s(b) - s(a)) / (b - a)

@@ -1,0 +1,82 @@
+{
+  "converged": true,
+  "iterations": 255,
+  "constraints": {
+    "sign_A": -0.049999999999973246,
+    "zone_A": -0.49775012479107306,
+    "sign_B": -0.049999999999926284,
+    "zone_B": -0.5373850492698029,
+    "freq_split": -0.20773925149480288,
+    "patch_A": -0.050000000000000225,
+    "patch_B": -0.049999999999999004,
+    "tip_A": -0.4001485243524845,
+    "tip_B": -0.42143015397811123
+  },
+  "initial": {
+    "mode_A": {
+      "spectrum_position": 6,
+      "frequency_hz": 155.3032849283005,
+      "frequency_scaled_khz": 7.765164246415026,
+      "traced": 1.0,
+      "mean_gap_mm": 2.942110369678492,
+      "band_ratio": 1.0,
+      "sign_agreement": 0.9999999999999735,
+      "patch_uniformity": 0.9999999999999993,
+      "coupling_vs_initial": 1.0,
+      "crosstalk": 1.0895034998300556e-09,
+      "support_amplitude": 0.0529916696631574,
+      "tip_vs_initial": 1.0
+    },
+    "mode_B": {
+      "spectrum_position": 7,
+      "frequency_hz": 155.41129664823006,
+      "frequency_scaled_khz": 7.770564832411503,
+      "traced": 1.0,
+      "mean_gap_mm": 2.709257611616786,
+      "band_ratio": 1.0,
+      "sign_agreement": 0.999999999999928,
+      "patch_uniformity": 1.0,
+      "coupling_vs_initial": 1.0,
+      "crosstalk": 1.109942998769506e-09,
+      "support_amplitude": 0.0335067708534225,
+      "tip_vs_initial": 1.0
+    },
+    "split_percent": 0.06952471904054894,
+    "solid_fraction": 0.745114983219168,
+    "holes": 16
+  },
+  "final": {
+    "mode_A": {
+      "spectrum_position": 7,
+      "frequency_hz": 152.90315784852675,
+      "frequency_scaled_khz": 7.6451578924263375,
+      "traced": 1.0,
+      "mean_gap_mm": 1.8435292888608443,
+      "band_ratio": 0.941241067516144,
+      "sign_agreement": 0.9999999999999732,
+      "patch_uniformity": 1.0000000000000002,
+      "coupling_vs_initial": 0.9495508978438361,
+      "crosstalk": 9.021827486872325e-11,
+      "support_amplitude": 0.04708026730679786,
+      "tip_vs_initial": 0.9001485243524845
+    },
+    "mode_B": {
+      "spectrum_position": 6,
+      "frequency_hz": 151.23366366097216,
+      "frequency_scaled_khz": 7.561683183048608,
+      "traced": 1.0,
+      "mean_gap_mm": 2.220247625947783,
+      "band_ratio": 0.9445002111607946,
+      "sign_agreement": 0.9999999999999263,
+      "patch_uniformity": 0.999999999999999,
+      "coupling_vs_initial": 0.8612645456416962,
+      "crosstalk": 1.1148848266880937e-10,
+      "support_amplitude": 0.03269974762039219,
+      "tip_vs_initial": 0.9214301539781112
+    },
+    "split_percent": -1.0978573257052657,
+    "solid_fraction": 0.7460182283253327,
+    "holes": 16
+  },
+  "scale": 50.0
+}
