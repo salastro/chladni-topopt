@@ -59,7 +59,7 @@ def rows(ours_dir: Path, simp: Path | None = None):
 
 
 STRESS = ["notch_round1_0.019_0.01_4", "slits_round_0.009_0.01_4", "ls_0.019_0.01_4", "simp_thick_0.019_0.01_4"]
-SRANGE = (3.0, 300.0)    # log colour range, MPa at 1 um of push or 1 mrad of drag tilt
+SRANGE = ((1.0, 100.0), (3.0, 300.0))   # log colour ranges: MPa per um of push, MPa per mrad of drag tilt
 BLUES = ["#f4f8fe", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0b2f63"]
 
 
@@ -77,8 +77,8 @@ def stress_maps(axs, run, ims):
         for fx in (0, 1):
             for fy in (0, 1):
                 q = np.c_[lx - p[:, 0] if fx else p[:, 0], ly - p[:, 1] if fy else p[:, 1]]
-                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), np.maximum(v, SRANGE[0]), shading="gouraud", cmap=cmap,
-                                      norm=LogNorm(*SRANGE), rasterized=True)
+                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), np.maximum(v, SRANGE[k][0]), shading="gouraud", cmap=cmap,
+                                      norm=LogNorm(*SRANGE[k]), rasterized=True)
         e = np.sort(np.vstack([T[:, [0, 3]], T[:, [3, 1]], T[:, [1, 4]], T[:, [4, 2]], T[:, [2, 5]], T[:, [5, 0]]]), 1)
         u, c = np.unique(e, axis=0, return_counts=True)
         u = u[c == 1]
@@ -94,7 +94,7 @@ def stress_maps(axs, run, ims):
             for y in (p[i, 1], ly - p[i, 1]):
                 ax.plot(x, y, "o", mfc="none", mec="#c62828", ms=4.5, mew=0.7)
         ax.spines[:].set_visible(False)
-        ax.set_title(f"peak {v[i]:.0f} MPa", pad=2)
+        ax.set_title(f"peak {v[i]:.0f} MPa/" + ("\N{MICRO SIGN}m", "mrad")[k], pad=2)
 
 
 def main() -> None:
@@ -174,16 +174,16 @@ def main() -> None:
             ax.tick_params(width=0.5, length=2, labelbottom=i == len(designs) - 1, labelleft=j == 0, pad=1.5)
             if i == len(designs) - 1:
                 ax.set_xlabel("$x$ (mm)", labelpad=1)
-    for ax, head in zip(axes[0], ("as cut", "push mode A", "drag mode B", "stress at 1 \N{MICRO SIGN}m push", "stress at 1 mrad drag tilt")):
+    for ax, head in zip(axes[0], ("as cut", "push mode A", "drag mode B", "stress, push", "stress, drag")):
         ax.set_title(head + "\n" + ax.get_title(), pad=2, linespacing=1.15)
-    # both bars at one height, each exactly as wide as the two panels above it
+    # all bars at one height, each exactly as wide as the panels above it
     inch = 1 / fig.get_figheight()
     fig.get_layout_engine().set(rect=(0, 0.48 * inch, 1, 1 - 0.48 * inch))
     fig.canvas.draw()
     fig.set_layout_engine("none")
 
-    def bar(mappable, first, **kw):
-        x0, x1 = axes[-1, first].get_position().x0, axes[-1, first + 1].get_position().x1
+    def bar(mappable, first, last, **kw):
+        x0, x1 = axes[-1, first].get_position().x0, axes[-1, last].get_position().x1
         cb = fig.colorbar(mappable, cax=fig.add_axes((x0, 0.31 * inch, x1 - x0, 0.075 * inch)),
                           orientation="horizontal", **kw)
         cb.ax.tick_params(width=0.5, length=2, pad=1.5)
@@ -194,15 +194,16 @@ def main() -> None:
         labels[0].set_ha("left")
         labels[-1].set_ha("right")
 
-    cb = bar(motion, 1, ticks=[-1, -0.5, 0, 0.5, 1])
+    cb = bar(motion, 1, 2, ticks=[-1, -0.5, 0, 0.5, 1])
     inward(cb.ax.get_xticklabels())
-    cb.set_label("normal motion / its largest value", labelpad=1)
-    if a.stress:
-        cb = bar(ims[1], 3, ticks=[3, 10, 30, 100, 300])
-        cb.ax.minorticks_off()
-        cb.ax.set_xticklabels(["\N{LESS-THAN OR EQUAL TO}3", "10", "30", "100", "300"])
-        inward(cb.ax.get_xticklabels())
-        cb.set_label("peak von Mises stress (MPa, log scale)", labelpad=1)
+    cb.set_label("normalized deflection", labelpad=1)
+    if a.stress:  # push and drag stress are different quantities: a bar each
+        for k, (ticks, unit) in enumerate((((1, 3, 10, 30, 100), "MPa/\N{MICRO SIGN}m"), ((3, 10, 30, 100, 300), "MPa/mrad"))):
+            cb = bar(ims[k], 3 + k, 3 + k, ticks=ticks)
+            cb.ax.minorticks_off()
+            cb.ax.set_xticklabels([f"\N{LESS-THAN OR EQUAL TO}{ticks[0]}", *map(str, ticks[1:])])
+            inward(cb.ax.get_xticklabels())
+            cb.set_label(f"{unit}, log scale", labelpad=1)
     fig.savefig(a.out, dpi=300)
     print(f"wrote {a.out}")
 
