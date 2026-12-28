@@ -59,7 +59,7 @@ def rows(ours_dir: Path, simp: Path | None = None):
 
 
 STRESS = ["notch_round1_0.019_0.01_4", "slits_round_0.009_0.01_4", "ls_0.019_0.01_4", "simp_thick_0.019_0.01_4"]
-SMAX = (50.0, 100.0)     # colour range: MPa per um, MPa per mrad
+SMAX = 1.5               # colour range, relative to the level set's peak for the same motion
 BLUES = ["#f4f8fe", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0b2f63"]
 
 
@@ -70,6 +70,7 @@ def stress_maps(axs, run, ims):
     d = np.load(ROOT / "results/stress/mesh" / run / "last.npz")
     p, T = d["p"] * MM, d["T"]
     tri = np.vstack([T[:, [0, 3, 5]], T[:, [3, 1, 4]], T[:, [5, 4, 2]], T[:, [3, 4, 5]]])
+    ref = np.load(ROOT / "results/stress/mesh" / STRESS[2] / "last.npz")
     cmap = LinearSegmentedColormap.from_list("stress", BLUES)
     lx, ly = b.LX * MM, b.LY * MM
     for k, (ax, key, scale) in enumerate(zip(axs, ("SA", "SB"), (200 * 1e-12, 1e-9))):
@@ -77,8 +78,8 @@ def stress_maps(axs, run, ims):
         for fx in (0, 1):
             for fy in (0, 1):
                 q = np.c_[lx - p[:, 0] if fx else p[:, 0], ly - p[:, 1] if fy else p[:, 1]]
-                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), v, shading="gouraud", cmap=cmap,
-                                      vmin=0, vmax=SMAX[k], rasterized=True)
+                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), v / (ref[key].max() * scale), shading="gouraud", cmap=cmap,
+                                      vmin=0, vmax=SMAX, rasterized=True)
         e = np.sort(np.vstack([T[:, [0, 3]], T[:, [3, 1]], T[:, [1, 4]], T[:, [4, 2]], T[:, [2, 5]], T[:, [5, 0]]]), 1)
         u, c = np.unique(e, axis=0, return_counts=True)
         u = u[c == 1]
@@ -178,7 +179,7 @@ def main() -> None:
         ax.set_title(head + "\n" + ax.get_title(), pad=2, linespacing=1.15)
     # both bars at one height, each exactly as wide as the two panels above it
     inch = 1 / fig.get_figheight()
-    fig.get_layout_engine().set(rect=(0, 0.6 * inch, 1, 1 - 0.6 * inch))
+    fig.get_layout_engine().set(rect=(0, 0.48 * inch, 1, 1 - 0.48 * inch))
     fig.canvas.draw()
     fig.set_layout_engine("none")
 
@@ -197,16 +198,11 @@ def main() -> None:
     cb = bar(motion, 1, ticks=[-1, -0.5, 0, 0.5, 1])
     inward(cb.ax.get_xticklabels())
     cb.set_label("normal motion / its largest value", labelpad=1)
-    if a.stress:  # one bar, two scales: push above, drag below
-        ratio = SMAX[1] / SMAX[0]
-        cb = bar(ims[1], 3, ticks=[0, 20, 40, 60, 80, 100])
-        cb.ax.set_xticklabels(["0", "20", "40", "60", "80", "100+"])
+    if a.stress:
+        cb = bar(ims[1], 3, ticks=[0, 0.5, 1, 1.5])
+        cb.ax.set_xticklabels(["0", "0.5", "1", "1.5+"])
         inward(cb.ax.get_xticklabels())
-        cb.set_label("push (above): MPa/\N{MICRO SIGN}m;  drag (below): MPa/mrad", labelpad=1)
-        top = cb.ax.secondary_xaxis("top", functions=(lambda v: v / ratio, lambda v: v * ratio))
-        top.set_xticks([0, 10, 20, 30, 40, 50], ["0", "10", "20", "30", "40", "50+"])
-        top.tick_params(width=0.5, length=2, pad=1)
-        inward(top.get_xticklabels())
+        cb.set_label("stress / level set\N{RIGHT SINGLE QUOTATION MARK}s peak in the same column", labelpad=1)
     fig.savefig(a.out, dpi=300)
     print(f"wrote {a.out}")
 
