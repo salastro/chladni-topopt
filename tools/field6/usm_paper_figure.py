@@ -176,21 +176,37 @@ def main() -> None:
                 ax.set_xlabel("$x$ (mm)", labelpad=1)
     for ax, head in zip(axes[0], ("as cut", "push mode A", "drag mode B", "stress, push", "stress, drag")):
         ax.set_title(head + "\n" + ax.get_title(), pad=2, linespacing=1.15)
-    look = dict(location="bottom", aspect=45, shrink=0.9, pad=0.012)
-    cb = fig.colorbar(motion, ax=axes[:, 1:3], ticks=[-1, -0.5, 0, 0.5, 1], **look)
-    cb.set_label("normal motion / its largest value", labelpad=1)
-    bars = [cb]
-    if a.stress:  # one bar, two scales: push above, drag below
-        ratio = SMAX[1] / SMAX[0]
-        cb = fig.colorbar(ims[1], ax=axes[:, 3:5], ticks=[0, 20, 40, 60, 80, 100], extend="max", **look)
-        cb.set_label("push (above): MPa/\N{MICRO SIGN}m;  drag (below): MPa/mrad", labelpad=1)
-        top = cb.ax.secondary_xaxis("top", functions=(lambda v: v / ratio, lambda v: v * ratio))
-        top.set_xticks([0, 10, 20, 30, 40, 50])
-        top.tick_params(width=0.5, length=2, pad=1)
-        bars.append(cb)
-    for cb in bars:
+    # both bars at one height, each exactly as wide as the two panels above it
+    inch = 1 / fig.get_figheight()
+    fig.get_layout_engine().set(rect=(0, 0.6 * inch, 1, 1 - 0.6 * inch))
+    fig.canvas.draw()
+    fig.set_layout_engine("none")
+
+    def bar(mappable, first, **kw):
+        x0, x1 = axes[-1, first].get_position().x0, axes[-1, first + 1].get_position().x1
+        cb = fig.colorbar(mappable, cax=fig.add_axes((x0, 0.31 * inch, x1 - x0, 0.075 * inch)),
+                          orientation="horizontal", **kw)
         cb.ax.tick_params(width=0.5, length=2, pad=1.5)
         cb.outline.set_linewidth(0.4)
+        return cb
+
+    def inward(labels):  # end labels stay within the bar
+        labels[0].set_ha("left")
+        labels[-1].set_ha("right")
+
+    cb = bar(motion, 1, ticks=[-1, -0.5, 0, 0.5, 1])
+    inward(cb.ax.get_xticklabels())
+    cb.set_label("normal motion / its largest value", labelpad=1)
+    if a.stress:  # one bar, two scales: push above, drag below
+        ratio = SMAX[1] / SMAX[0]
+        cb = bar(ims[1], 3, ticks=[0, 20, 40, 60, 80, 100])
+        cb.ax.set_xticklabels(["0", "20", "40", "60", "80", "100+"])
+        inward(cb.ax.get_xticklabels())
+        cb.set_label("push (above): MPa/\N{MICRO SIGN}m;  drag (below): MPa/mrad", labelpad=1)
+        top = cb.ax.secondary_xaxis("top", functions=(lambda v: v / ratio, lambda v: v * ratio))
+        top.set_xticks([0, 10, 20, 30, 40, 50], ["0", "10", "20", "30", "40", "50+"])
+        top.tick_params(width=0.5, length=2, pad=1)
+        inward(top.get_xticklabels())
     fig.savefig(a.out, dpi=300)
     print(f"wrote {a.out}")
 
