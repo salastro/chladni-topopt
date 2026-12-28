@@ -121,7 +121,7 @@ def geometry(name, r):
                  "simp_thick": ("simp_simp_fixed_bare_f160", dict(xc=0.3, hw=0.04, b=0.04)),
                  "ls7x6_thick": ("simp_next_ls_free_7x6", dict(xc=0.9, hw=0.08, b=0.08))}[name]
         F, trim = from_voxels(np.load(um.OUT / f"{f}_thicken.npz")["xbar"]), tr
-    elif name != "plain":
+    elif name not in ("plain", "slits_round"):
         raise SystemExit(name)
     if name == "plain":
         return big
@@ -129,13 +129,17 @@ def geometry(name, r):
         F = signed(F)
     if trim:
         rects = [trim_rect(trim, F)]
-    if name.startswith("notch_round"):              # fully round ends: capsules, same depth and length
-        deeper = float(name[11:] or 0) * EL     # notch_roundN: N elements deeper
-        def capsule(ax, c, end, rad):
-            d = np.hypot(np.maximum((FX if ax else FY) - (end - rad), 0), (FY if ax else FX) - c) - rad
-            return d
+    def capsule(ax, c, end, rad):              # a slot from an edge with a fully round end
+        return np.hypot(np.maximum((FX if ax else FY) - (end - rad), 0), (FY if ax else FX) - c) - rad
+
+    if name.startswith("notch_round"):         # fully round ends; notch_roundN: N elements deeper
+        deeper = float(name[11:] or 0) * EL
         F = np.minimum(capsule(0, 1.2 - p["xc"], um.NOTCH_B + deeper, p["hw"]), capsule(1, 1.0, p["L"], p["h"]))
         rects = []
+    if name == "slits_round":                  # as evaluated: the slit at 0.45 m is one element wide; use --r 0.009
+        for k, (c, n) in enumerate(zip([*pb.XS_L, *pb.YS_S], SLITS)):
+            if n:
+                F = np.minimum(F, capsule(int(k >= len(pb.XS_L)), c, n * EL, EL / 2 if c == 0.45 else EL))
     for q in rects:
         F = np.minimum(F, rect_sdf(*q))
     F = signed(F)
@@ -489,8 +493,8 @@ def analyse(name, r=0.019, h=0.01, rounds=2, nzp=2):
             f"{c}: f {row[c]['freq_hz']:.1f} mac {row[c]['mac']:.2f} P {row[c]['P']:.3e} peak {row[c]['all']['peak']:.4e}"
             f" ({row[c]['all']['unaveraged'] / row[c]['all']['peak']:.2f}) at {row[c]['all']['at']}"
             for c in "AB") + f"  {row['seconds']:.0f}s", flush=True)
-    np.savez_compressed(work / "last.npz", p=p, T=T, wall=wall, zs=zs, SA=vm(fields["A"]).max(1),
-                        SB=vm(fields["B"]).max(1))
+    np.savez_compressed(work / "last.npz", p=p, T=T, wall=wall, zs=zs, ok=ok,
+                        SA=np.where(ok, vm(fields["A"]), 0).max(1), SB=np.where(ok, vm(fields["B"]), 0).max(1))
     out = {"name": name, "r": r, "h": h, "nz_plate": nzp, "rounds": rows}
     (OUT / f"{name}_r{r}_h{h}_nz{nzp}_rd{rounds}.json").write_text(json.dumps(out, indent=1))
     return out
@@ -502,7 +506,7 @@ def voxel_design(name):
         return ds[name.split("_")[0]]
     if name == "ls":
         return ds["ours"]
-    if name == "slits":
+    if name.startswith("slits"):
         return um.slit_design(SLITS)
     f = {"ls_thick": "simp_ls_bare", "simp_thick": "simp_simp_fixed_bare_f160", "ls7x6_thick": "simp_next_ls_free_7x6"}[name]
     return np.load(um.OUT / f"{f}_thicken.npz")["xbar"]

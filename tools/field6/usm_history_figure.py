@@ -49,7 +49,7 @@ def main() -> None:
 
     plt.rcParams.update({"font.size": 7, "font.family": "serif", "font.serif": ["Times New Roman", "Nimbus Roman", "STIXGeneral"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42, "axes.linewidth": 0.5})
-    fig, (a1, a2, a3) = plt.subplots(3, 1, figsize=(3.4, 3.4), sharex=True, constrained_layout=True,
+    fig, (a1, a2, a3) = plt.subplots(3, 1, figsize=(3.4, 2.6), sharex=True, constrained_layout=True,
                                      gridspec_kw={"height_ratios": [1, 1, 1.4]})
     if a.target_hz:
         lo, hi = (a.target_hz * k * np.sqrt((1 - a.tol) / (1 + a.tol)),

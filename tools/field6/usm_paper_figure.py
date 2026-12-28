@@ -1,11 +1,12 @@
-"""Paper figure: the three stators as cut, in the plate model (paper Fig. 3).
+"""Paper figure: the stators as cut, their modes and their stress (paper Fig. 3).
 
-Columns: the best tuned-notch design (results/usm_slot_baseline/perf.json), the
+Rows: the best tuned-notch design (results/usm_slot_baseline/perf.json), the
 best parametric-slit design (results/usm_param_baseline/best.npz) and the
 level-set design, cut at xbar >= 0.5 and trimmed with the notch pair of its
-trim.json, and optionally a SIMP design.  Rows: the plate (black) and holes (white) with the patch
+trim.json, and optionally a SIMP design.  Columns: the plate (black) and holes (white) with the patch
 outlines; the push mode A; the drag mode B, each with its nodal lines, the
-tip and the support points still in both modes.  Lengths and frequencies are
+tip and the support points still in both modes; then, from usm_stress.py, the
+peak von Mises stress through the thickness for the same tip motion.  Lengths and frequencies are
 shown at the paper's 12 x 10 x 1 mm size (model lengths / 200, frequencies
 x 200).
 
@@ -51,10 +52,49 @@ def rows(ours_dir: Path, simp: Path | None = None):
     import usm_metrics as um
     slits = (np.asarray(um.slit_design(SLITS)).ravel() >= 0.5).astype(float)
     out = [("tuned notches", notch), ("parametric slits", slits),
-           ("level set (ours), trimmed", ours)]
+           ("level set (ours)", ours)]
     if simp:
-        out.append(("SIMP, thickened, trimmed", (np.load(simp)["xbar_final"] >= 0.5).astype(float), simp))
+        out.append(("SIMP, thickened", (np.load(simp)["xbar_final"] >= 0.5).astype(float), simp))
     return plain, out
+
+
+STRESS = ["notch_round1_0.019_0.01_4", "slits_round_0.009_0.01_4", "ls_0.019_0.01_4", "simp_thick_0.019_0.01_4"]
+SMAX = (50.0, 100.0)     # colour range: MPa per um, MPa per mrad
+BLUES = ["#f4f8fe", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0b2f63"]
+
+
+def stress_maps(axs, run, ims):
+    """Peak stress through the thickness on the smooth quarter mesh, mirrored to the full plate."""
+    from matplotlib.colors import LinearSegmentedColormap
+    from matplotlib.tri import Triangulation
+    d = np.load(ROOT / "results/stress/mesh" / run / "last.npz")
+    p, T = d["p"] * MM, d["T"]
+    tri = np.vstack([T[:, [0, 3, 5]], T[:, [3, 1, 4]], T[:, [5, 4, 2]], T[:, [3, 4, 5]]])
+    cmap = LinearSegmentedColormap.from_list("stress", BLUES)
+    lx, ly = b.LX * MM, b.LY * MM
+    for k, (ax, key, scale) in enumerate(zip(axs, ("SA", "SB"), (200 * 1e-12, 1e-9))):
+        v = d[key] * scale
+        for fx in (0, 1):
+            for fy in (0, 1):
+                q = np.c_[lx - p[:, 0] if fx else p[:, 0], ly - p[:, 1] if fy else p[:, 1]]
+                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), v, shading="gouraud", cmap=cmap,
+                                      vmin=0, vmax=SMAX[k], rasterized=True)
+        e = np.sort(np.vstack([T[:, [0, 3]], T[:, [3, 1]], T[:, [1, 4]], T[:, [4, 2]], T[:, [2, 5]], T[:, [5, 0]]]), 1)
+        u, c = np.unique(e, axis=0, return_counts=True)
+        u = u[c == 1]
+        m = p[u].mean(1)
+        u = u[(m[:, 0] < lx / 2 - 1e-6) & (m[:, 1] < ly / 2 - 1e-6)]
+        from matplotlib.collections import LineCollection
+        for fx in (0, 1):
+            for fy in (0, 1):
+                q = np.c_[lx - p[:, 0] if fx else p[:, 0], ly - p[:, 1] if fy else p[:, 1]]
+                ax.add_collection(LineCollection(q[u], colors="0.25", linewidths=0.4))
+        i = int(np.argmax(v))
+        for x in (p[i, 0], lx - p[i, 0]):
+            for y in (p[i, 1], ly - p[i, 1]):
+                ax.plot(x, y, "o", mfc="none", mec="#c62828", ms=4.5, mew=0.7)
+        ax.spines[:].set_visible(False)
+        ax.set_title(f"peak {v[i]:.0f} MPa/" + ("\N{MICRO SIGN}m", "mrad")[k], pad=2)
 
 
 def main() -> None:
@@ -62,6 +102,7 @@ def main() -> None:
     ap.add_argument("out", nargs="?", default="usm_compare.pdf")
     ap.add_argument("--ours", type=Path, default=ROOT / "results/usm_perf2_full")
     ap.add_argument("--simp", type=Path, default=None, help="usm_simp_eval.py design file: adds a SIMP row")
+    ap.add_argument("--stress", action="store_true", help="add the two stress columns")
     ap.add_argument("--simp-refs", type=Path, default=None, help="design.npz holding that design's own modes")
     a = ap.parse_args()
     plain, designs = rows(a.ours, a.simp)
@@ -69,11 +110,14 @@ def main() -> None:
     lx, ly = b.LX * MM, b.LY * MM
     xs = np.linspace(0, lx, b.NX + 1)
     ys = np.linspace(0, ly, b.NY + 1)
-    plt.rcParams.update({"font.size": 8, "font.family": "serif", "font.serif": ["Times New Roman", "Nimbus Roman", "STIXGeneral"],
+    plt.rcParams.update({"font.size": 7.5, "axes.titlesize": 7.5, "font.family": "serif", "font.serif": ["Times New Roman", "Nimbus Roman", "STIXGeneral"],
                          "mathtext.fontset": "stix", "pdf.fonttype": 42, "axes.linewidth": 0.5})
-    fig, axes = plt.subplots(3, len(designs), figsize=(7.16, 15.6 / len(designs) + 0.75),
-                             constrained_layout=True)
-    axes = axes.T  # one stator per column: design, push mode, drag mode
+    nc = 5 if a.stress else 3
+    w, h0 = 7.16, (7.16 - 0.3) / nc * ly / lx
+    fig, axes = plt.subplots(len(designs), nc, figsize=(w, len(designs) * (h0 + 0.085) + 0.62),
+                             constrained_layout=True, squeeze=False)
+    fig.get_layout_engine().set(w_pad=0.015, h_pad=0.01, wspace=0.01, hspace=0.0)
+    ims = {}
     for i, (row, (name, x, *own)) in enumerate(zip(axes, designs)):
         if own and a.simp_refs:  # follow the design's own modes
             d = np.load(a.simp_refs)
@@ -88,14 +132,15 @@ def main() -> None:
         img = x.reshape(b.NX, b.NY).T
         ext = (0, lx, 0, ly)
         row[0].imshow(img, origin="lower", extent=ext, cmap="Greys", vmin=0, vmax=1)
-        row[0].set_title(f"{name}\nsplit {r['split_percent']:+.2f}%, output {score:.2f}".replace("-", "\N{MINUS SIGN}"))
+        row[0].set_title(f"split {r['split_percent']:+.2f}%, output {score:.2f}".replace("-", "\N{MINUS SIGN}"), pad=2)
+        row[0].set_ylabel(f"{name}\n$y$ (mm)", labelpad=1)
         for rect, col in ((geom.patch_a, PATCH_A), *((pb, PATCH_B) for pb in geom.patch_b)):
             x0, y0, x1, y1 = (v * MM for v in rect)
             row[0].add_patch(mpatches.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False,
                                                 ec=col, lw=1.0))
         sx, sy = sxy
         pts = MM * np.array([[sx, sy], [b.LX - sx, sy], [sx, b.LY - sy], [b.LX - sx, b.LY - sy]])
-        for ax, phi, tag, label in zip(row[1:], modes, "AB", ("push A", "drag B")):
+        for ax, phi, tag in zip(row[1:], modes, "AB"):
             w = phi[0::3].reshape(b.NX + 1, b.NY + 1).T
             m = np.pad(img >= 0.5, 1)
             metal = m[1:, 1:] | m[1:, :-1] | m[:-1, 1:] | m[:-1, :-1]  # nodes touching metal
@@ -113,22 +158,31 @@ def main() -> None:
                 ax.plot(MM * line[:, 0], MM * line[:, 1], "k-", lw=0.9)
             ax.spines[:].set_visible(False)  # the plate edge is drawn, open where a cut meets it
             rel = r[tag]["P"] / plain[tag]["P"]
-            ax.set_title(f"{label}: {KHZ * r[tag]['freq_hz']:.2f} kHz, "
-                         f"$P_{tag}$ {rel:.2f}")
+            ax.set_title(f"{KHZ * r[tag]['freq_hz']:.2f} kHz, "
+                         f"$P_{tag}$ {rel:.2f}", pad=2)
+        if a.stress:
+            stress_maps(row[3:], STRESS[i], ims)
         for j, ax in enumerate(row):
-            ax.plot(*pts.T, "s", color="#2e8b3a", ms=5, mec="k", mew=0.5)
-            ax.plot(*(MM * geom.tip), "*", color="red", ms=9, mec="k", mew=0.5)
+            if j < 3:
+                ax.plot(*pts.T, "s", color="#2e8b3a", ms=4, mec="k", mew=0.4)
+                ax.plot(*(MM * geom.tip), "*", color="red", ms=7, mec="k", mew=0.4)
             ax.set_aspect("equal")
             ax.set_xlim(0, lx)
             ax.set_ylim(0, ly)
             ax.set_xticks([0, 6, 12])
             ax.set_yticks([0, 5, 10])
-            ax.tick_params(width=0.5, length=2)
-            if j == 2:
-                ax.set_xlabel("$x$ (mm)")
-            if i == 0:
-                ax.set_ylabel("$y$ (mm)")
-    fig.savefig(a.out)
+            ax.tick_params(width=0.5, length=2, labelbottom=i == len(designs) - 1, labelleft=j == 0, pad=1.5)
+            if i == len(designs) - 1:
+                ax.set_xlabel("$x$ (mm)", labelpad=1)
+    for ax, head in zip(axes[0], ("as cut", "push mode A", "drag mode B", "stress, push", "stress, drag")):
+        ax.set_title(head + "\n" + ax.get_title(), pad=2, linespacing=1.15)
+    if a.stress:
+        for k, unit in enumerate(("MPa per \N{MICRO SIGN}m of push", "MPa per mrad of drag tilt")):
+            cb = fig.colorbar(ims[k], ax=axes[:, 3 + k], location="bottom", aspect=22, shrink=0.95, pad=0.01, extend="max")
+            cb.set_label(unit, labelpad=1)
+            cb.ax.tick_params(width=0.5, length=2, pad=1.5)
+            cb.outline.set_linewidth(0.4)
+    fig.savefig(a.out, dpi=300)
     print(f"wrote {a.out}")
 
 
