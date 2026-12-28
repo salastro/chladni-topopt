@@ -11,6 +11,7 @@ higher.
 | `top5.json`, `notch_fref.json` | the best notch designs, by raw output and rescaled to one frequency |
 | `simp_*.json`, `retrim_*.json` | the thickened level-set and SIMP designs |
 | `next_study.json`, `next_study_rules.md` | the twelve further runs in the Discussion, failures included, and their rules |
+| `stress.json`, `stress_rules.md` | Finding 6: peak stress on smooth-edged meshes (`tools/field6/usm_stress.py`, needs gmsh); keys are design, cutter radius, mesh size, layers |
 | `usm_3d_*.json` | 3D solids with and without patches, and with three layers |
 | `usm_crisp.json`, `usm_perf_full_summary.json`, `usm_dc1_summary.json` | Table II |
 | `usm_perf2_full_summary.json`, `usm_simp_*_summary.json` | the optimization runs |
