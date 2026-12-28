@@ -145,7 +145,7 @@ def main() -> None:
             m = np.pad(img >= 0.5, 1)
             metal = m[1:, 1:] | m[1:, :-1] | m[:-1, 1:] | m[:-1, :-1]  # nodes touching metal
             lim = np.abs(w[metal]).max()
-            ax.contourf(xs, ys, np.clip(w, -lim, lim), np.linspace(-lim, lim, 23), cmap="RdBu_r", alpha=0.8)
+            motion = ax.contourf(xs, ys, np.clip(w / lim, -1, 1), np.linspace(-1, 1, 23), cmap="RdBu_r", alpha=0.8)
             # no metal, no motion: blank the cuts and draw their edges
             hole = np.zeros((*img.shape, 4))
             hole[img < 0.5] = 1.0
@@ -176,12 +176,21 @@ def main() -> None:
                 ax.set_xlabel("$x$ (mm)", labelpad=1)
     for ax, head in zip(axes[0], ("as cut", "push mode A", "drag mode B", "stress, push", "stress, drag")):
         ax.set_title(head + "\n" + ax.get_title(), pad=2, linespacing=1.15)
-    if a.stress:
-        for k, unit in enumerate(("MPa per \N{MICRO SIGN}m of push", "MPa per mrad of drag tilt")):
-            cb = fig.colorbar(ims[k], ax=axes[:, 3 + k], location="bottom", aspect=22, shrink=0.95, pad=0.01, extend="max")
-            cb.set_label(unit, labelpad=1)
-            cb.ax.tick_params(width=0.5, length=2, pad=1.5)
-            cb.outline.set_linewidth(0.4)
+    look = dict(location="bottom", aspect=45, shrink=0.9, pad=0.012)
+    cb = fig.colorbar(motion, ax=axes[:, 1:3], ticks=[-1, -0.5, 0, 0.5, 1], **look)
+    cb.set_label("normal motion / its largest value", labelpad=1)
+    bars = [cb]
+    if a.stress:  # one bar, two scales: push above, drag below
+        ratio = SMAX[1] / SMAX[0]
+        cb = fig.colorbar(ims[1], ax=axes[:, 3:5], ticks=[0, 20, 40, 60, 80, 100], extend="max", **look)
+        cb.set_label("push (above): MPa/\N{MICRO SIGN}m;  drag (below): MPa/mrad", labelpad=1)
+        top = cb.ax.secondary_xaxis("top", functions=(lambda v: v / ratio, lambda v: v * ratio))
+        top.set_xticks([0, 10, 20, 30, 40, 50])
+        top.tick_params(width=0.5, length=2, pad=1)
+        bars.append(cb)
+    for cb in bars:
+        cb.ax.tick_params(width=0.5, length=2, pad=1.5)
+        cb.outline.set_linewidth(0.4)
     fig.savefig(a.out, dpi=300)
     print(f"wrote {a.out}")
 
