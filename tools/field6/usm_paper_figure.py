@@ -59,13 +59,13 @@ def rows(ours_dir: Path, simp: Path | None = None):
 
 
 STRESS = ["notch_round1_0.019_0.01_4", "slits_round_0.009_0.01_4", "ls_0.019_0.01_4", "simp_thick_0.019_0.01_4"]
-SMAX = 100.0             # colour range, MPa at 1 um of push or 1 mrad of drag tilt
+SRANGE = (3.0, 300.0)    # log colour range, MPa at 1 um of push or 1 mrad of drag tilt
 BLUES = ["#f4f8fe", "#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0b2f63"]
 
 
 def stress_maps(axs, run, ims):
     """Peak stress through the thickness on the smooth quarter mesh, mirrored to the full plate."""
-    from matplotlib.colors import LinearSegmentedColormap
+    from matplotlib.colors import LinearSegmentedColormap, LogNorm
     from matplotlib.tri import Triangulation
     d = np.load(ROOT / "results/stress/mesh" / run / "last.npz")
     p, T = d["p"] * MM, d["T"]
@@ -77,8 +77,8 @@ def stress_maps(axs, run, ims):
         for fx in (0, 1):
             for fy in (0, 1):
                 q = np.c_[lx - p[:, 0] if fx else p[:, 0], ly - p[:, 1] if fy else p[:, 1]]
-                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), v, shading="gouraud", cmap=cmap,
-                                      vmin=0, vmax=SMAX, rasterized=True)
+                ims[k] = ax.tripcolor(Triangulation(q[:, 0], q[:, 1], tri), np.maximum(v, SRANGE[0]), shading="gouraud", cmap=cmap,
+                                      norm=LogNorm(*SRANGE), rasterized=True)
         e = np.sort(np.vstack([T[:, [0, 3]], T[:, [3, 1]], T[:, [1, 4]], T[:, [4, 2]], T[:, [2, 5]], T[:, [5, 0]]]), 1)
         u, c = np.unique(e, axis=0, return_counts=True)
         u = u[c == 1]
@@ -198,10 +198,11 @@ def main() -> None:
     inward(cb.ax.get_xticklabels())
     cb.set_label("normal motion / its largest value", labelpad=1)
     if a.stress:
-        cb = bar(ims[1], 3, ticks=[0, 25, 50, 75, 100])
-        cb.ax.set_xticklabels(["0", "25", "50", "75", "100+"])
+        cb = bar(ims[1], 3, ticks=[3, 10, 30, 100, 300])
+        cb.ax.minorticks_off()
+        cb.ax.set_xticklabels(["\N{LESS-THAN OR EQUAL TO}3", "10", "30", "100", "300"])
         inward(cb.ax.get_xticklabels())
-        cb.set_label("peak von Mises stress (MPa)", labelpad=1)
+        cb.set_label("peak von Mises stress (MPa, log scale)", labelpad=1)
     fig.savefig(a.out, dpi=300)
     print(f"wrote {a.out}")
 
